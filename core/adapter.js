@@ -225,8 +225,37 @@ globalThis.CQPage = function CQPage(args) {
     if(!selections.length)return text;
     return '# Quoted context:\n\n'+selections.map((s,i)=>`## Excerpt ${i+1}\n\n${s.split('\n').map(line=>'> '+line).join('\n')}`).join('\n\n')+'\n\n## Request:\n\n'+text;
   }
+  // The new native annotation attachment is an opaque reference to annotated
+  // response text, not an uploaded file. Its collapsed pill exposes only a
+  // count, so copying that count would silently lose the actual comments.
+  const REMOVE_ANNOTATIONS=/^(?:remove annotations? attachment|(?:quitar|eliminar|retirar) (?:el )?adjunto de anotaciones)$/i;
+  function annotationPillCount(pill){
+    const m=words(pill.textContent).match(/^([1-9]\d*) (?:annotations?|anotaci[oó]n|anotaciones)$/i);
+    if(!m)return null;
+    const count=Number(m[1]);return Number.isSafeInteger(count)&&count<=10000?count:null;
+  }
+  function nativeAnnotations(areas,removers){
+    const pills=[...new Set(areas.flatMap(a=>[...a.querySelectorAll('button[data-composer-attachment-pill="true"][aria-haspopup="dialog"]')]))]
+      .filter(p=>visible(p)&&!p.closest('[data-file-name]')&&annotationPillCount(p)!==null);
+    const annotationRemovers=removers.filter(b=>REMOVE_ANNOTATIONS.test(label(b))&&!b.closest('[data-file-name]'));
+    const byRemove=new Map(),claimed=new Set();
+    for(const b of annotationRemovers){
+      let pill=null;
+      for(let node=b.parentElement;node&&node!==form&&!areas.includes(node);node=node.parentElement){
+        if(removers.filter(r=>node.contains(r)).length!==1)break;
+        const inside=pills.filter(p=>node.contains(p));
+        if(inside.length){if(inside.length===1)pill=inside[0];break;}
+      }
+      if(pill)claimed.add(pill);
+      byRemove.set(b,pill?annotationPillCount(pill):null);
+    }
+    const has=annotationRemovers.length>0||pills.length>0;
+    const count=pills.reduce((sum,p)=>sum+annotationPillCount(p),0);
+    return {byRemove,unclaimed:pills.filter(p=>!claimed.has(p)),count:has&&([...byRemove.values()].some(n=>n===null)||count>10000)?null:count,
+      error:has?'Las anotaciones nativas no se pueden copiar completas a la cola todavía. El borrador sigue intacto; puedes enviarlas normalmente con Enter o Enviar.':''};
+  }
   function attachments(){
-    if(!form)return {count:0,items:[],unsupported:false,loading:false,remove:[],selections:[],selectionError:''};
+    if(!form)return {count:0,items:[],unsupported:false,loading:false,remove:[],selections:[],selectionError:'',annotationCount:0,annotationError:''};
     const areas=[...form.querySelectorAll('[data-composer-attachments],[data-testid="attachments"]')].filter(e=>!e.hidden);
     const portal=form.querySelector('[data-above-composer-portal]');
     const active=areas.filter(a=>[...a.children].some(visible));
@@ -234,8 +263,10 @@ globalThis.CQPage = function CQPage(args) {
     for(const a of active)for(const b of a.querySelectorAll('button,[role="button"]'))if(REMOVE.test(label(b))&&visible(b)&&!remove.includes(b))remove.push(b);
     // Some legacy upload cards sit directly inside the form.
     if(!areas.length)for(const b of form.querySelectorAll('button'))if(/^(remove|quitar|eliminar) (file|archivo|attachment|adjunto|image|imagen)/i.test(label(b))&&visible(b))remove.push(b);
+    const annotations=nativeAnnotations(active,remove);
     const selections=[],covered=[];let selectionError='';
     const items=remove.map(b=>{
+      if(annotations.byRemove.has(b))return {kind:'annotation',annotationCount:annotations.byRemove.get(b),label:'Anotaciones nativas',image:false,name:null};
       if(REMOVE_SELECTION.test(label(b))){
         const selected=selectionFrom(b,areas);
         if(selected){selections.push(selected);covered.push(selected.card);}
@@ -257,7 +288,7 @@ globalThis.CQPage = function CQPage(args) {
     // React can leave an empty layout wrapper after the final card disappears.
     // Unknown content/media/loading still counts; an empty wrapper is not a file.
     const meaningful=e=>e.matches('[role="progressbar"],[data-file-name],[aria-busy="true"],[data-state="uploading"],[class*="animate-spin"]')||!!clean(e.textContent)||!!e.querySelector('img,svg,video,audio,canvas,iframe,button,[role="button"],[role="progressbar"],[data-file-name],[aria-busy="true"],[data-state="uploading"],[class*="animate-spin"]')||/^(IMG|SVG|VIDEO|AUDIO|CANVAS|IFRAME|BUTTON)$/i.test(e.tagName);
-    const count=remove.length||active.reduce((n,a)=>n+[...a.children].filter(e=>visible(e)&&meaningful(e)).length,0);
+    const count=(remove.length?remove.length+annotations.unclaimed.length:0)||active.reduce((n,a)=>n+[...a.children].filter(e=>visible(e)&&meaningful(e)).length,0);
     function unaccounted(node){
       if(covered.some(root=>root===node||root.contains(node)))return false;
       if(node.nodeType===3)return !!clean(node.nodeValue);
@@ -266,15 +297,15 @@ globalThis.CQPage = function CQPage(args) {
       return [...node.childNodes].some(unaccounted);
     }
     const unexplainedSelectionCompanion=selections.length>0&&active.some(unaccounted);
-    const unsupported=!!selectionError||unexplainedSelectionCompanion||inlineContexts().unsupported||!!(portal&&[...portal.children].some(visible))||(count>0&&remove.length!==count);
+    const unsupported=!!annotations.error||!!selectionError||unexplainedSelectionCompanion||inlineContexts().unsupported||!!(portal&&[...portal.children].some(visible))||(count>0&&remove.length!==count);
     const loading=active.some(a=>[...a.querySelectorAll('[role="progressbar"],[aria-busy="true"],[data-state="uploading"],[class*="animate-spin"]')].some(visible));
-    return {count,items,unsupported,loading,remove,selections,selectionError};
+    return {count,items,unsupported,loading,remove,selections,selectionError,annotationCount:annotations.count,annotationError:annotations.error};
   }
   const at=attachments();
   const fileNameMatches=(card,name)=>card.name?card.name===name:(' '+words(card.label)+' ').includes(' '+words(name)+' ');
   function matchesFiles(files,expectedSelections=[]){
     if(at.unsupported||!sameSelections(at.selections.map(s=>s.text),expectedSelections)||at.count!==files.length+expectedSelections.length)return false;
-    const remaining=at.items.filter(item=>item.kind!=='selection');
+    const remaining=at.items.filter(item=>item.kind==='file');
     for(const f of files){let i=remaining.findIndex(x=>fileNameMatches(x,f.name));
       if(i<0&&String(f.type).startsWith('image/'))i=remaining.findIndex(x=>x.image);
       if(i<0)return false;remaining.splice(i,1);
@@ -426,7 +457,7 @@ globalThis.CQPage = function CQPage(args) {
     .filter(visible).map(e=>({label:words(label(e)||e.textContent)}))
     .filter(x=>x.label&&!/^(dictate|dictar|microphone|micrófono|select chatgpt model)$/i.test(x.label)):[];
   const model={engine:modelButton?words(modelButton.textContent):null,effort:reasoning?.getAttribute('data-selected-reasoning-effort')||null,effortLabel:reasoning?words(reasoning.querySelector('[class*="ModelPickerTriggerLabel"]')?.textContent||reasoning.textContent):null};
-  const snapshot={editorMethod:pmView()?'transaction':editor?.tagName==='TEXTAREA'?'textarea':editor?'native-edit':'unavailable',route,pathId,localId,surfaceKind:dotForm?(replyPanel?'dot-replies':'dot-main'):'chatgpt',activitySource,completionSource,title:document.title.replace(/\s*[-|·]\s*ChatGPT\s*$/i,''),state,sendEnabled:!!send&&enabled(send),text:textOf(editor),attachments:{count:at.count,items:at.items,unsupported:at.unsupported,loading:at.loading,selections:at.selections.map(s=>s.text),selectionError:at.selectionError},blocked,lastUser,finalId,model,options,ready:!!editor&&(!dotKey||!!dotIdentity),oldUserscript:!!document.getElementById('eros-tab-queue')};
+  const snapshot={editorMethod:pmView()?'transaction':editor?.tagName==='TEXTAREA'?'textarea':editor?'native-edit':'unavailable',route,pathId,localId,surfaceKind:dotForm?(replyPanel?'dot-replies':'dot-main'):'chatgpt',activitySource,completionSource,title:document.title.replace(/\s*[-|·]\s*ChatGPT\s*$/i,''),state,sendEnabled:!!send&&enabled(send),text:textOf(editor),attachments:{count:at.count,items:at.items,unsupported:at.unsupported,loading:at.loading,selections:at.selections.map(s=>s.text),selectionError:at.selectionError,annotationCount:at.annotationCount,annotationError:at.annotationError},blocked,lastUser,finalId,model,options,ready:!!editor&&(!dotKey||!!dotIdentity),oldUserscript:!!document.getElementById('eros-tab-queue')};
   // Historical lookup is limited to the first user message after the saved
   // pre-send baseline. Never scan arbitrary old identical messages for a match.
   if(Object.hasOwn(args,'receiptAfter')){

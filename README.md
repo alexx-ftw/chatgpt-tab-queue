@@ -42,6 +42,13 @@ v0.5.1 database/client modules. It is a data-transfer tool, not an updater.
 Transfer files contain private data: never upload them to this repository.
 The transfer screen currently caps total attachment data at 256 MiB.
 
+## v0.7.3: protección de anotaciones nativas
+
+- Reconoce la tarjeta de anotaciones nativas (`1 annotation`, `Remove annotations attachment`) como contexto opaco, no como archivo subido. El contador visible no proporciona el texto anotado ni los comentarios. El transporte completo de estas anotaciones sigue pendiente.
+- Mientras el borrador tenga anotaciones, Tab conserva la navegación nativa, explica la limitación y no inicia una captura parcial. Enter y Enviar conservan su comportamiento. También se protegen los borradores que combinan anotaciones, citas y archivos, y se indica por qué esperan los pendientes de ese chat.
+- Los diagnósticos incluyen únicamente un contador acotado y la categoría de bloqueo. Se mantienen los permisos, la cola persistente y el canal de actualización.
+- Pruebas aisladas con una reproducción estructural sintética de la tarjeta cerrada; no se ha consultado ni modificado la sesión real.
+
 ## v0.7.2: detección de turnos completados
 
 - Compatibilidad con el nuevo historial de turnos agrupados: identifica `data-talvt-turn-state="complete"` y una respuesta final visible con ID explícito, situada después del último mensaje del usuario. Ya no depende del botón Regenerate response en esta estructura. Conserva la detección anterior para otros diseños y para dots.

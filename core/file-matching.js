@@ -2,6 +2,7 @@
 'use strict';
 /** Match captured File objects to native composer cards; ambiguous references are never discarded. */
 function selectCapturedFiles(attachments,captured){
+ if(attachments.annotationError||(attachments.items||[]).some(card=>card.kind==='annotation'))throw Error(attachments.annotationError||'Las anotaciones nativas no se pueden copiar completas a la cola todavía. El borrador sigue intacto.');
  if(attachments.selectionError)throw Error(attachments.selectionError);
  if(attachments.unsupported)throw Error('Este adjunto o referencia nativa todavía no se puede conservar con seguridad en la cola. El borrador sigue intacto y puedes enviarlo normalmente con Enter.');
  if(!attachments.count)return [];
