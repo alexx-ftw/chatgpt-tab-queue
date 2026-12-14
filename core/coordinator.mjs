@@ -190,7 +190,7 @@ export function createCoordinator({store,io}) {
     const backup=await io.page(j.attempt.tabId,{cmd:'capture',conversationId:j.conversationId});
     if(!backup?.ready)return;
     const saved=await saveBackup(j,backup);if(!saved.result)return;
-    const {result:permit}=await change(state=>{const x=find(state,j.id);if(!x||x.status!=='preparing'||state.paused||state.conversations[x.conversationId].paused)return null;return markSubmitting(state,j.id,now());});
+    const {result:permit}=await change(state=>{const x=find(state,j.id);if(!x||x.status!=='preparing'||state.paused||state.conversations[x.conversationId].paused||io.captureActive?.(x.conversationId))return null;return markSubmitting(state,j.id,now());});
     if(!permit)return;
     try{
       if(!find(await store.getState(),j.id))return;
@@ -212,11 +212,13 @@ export function createCoordinator({store,io}) {
     if((snap.lastUser?.id||null)!==a.beforeUser){await fail(j.id,'Ha aparecido otro mensaje durante la preparación. Revisa el chat antes de reintentar.');return;}
     const stage=a.stage||'model';
     if(stage==='model'){
+      if(io.captureActive?.(c.id))return;
       if(!j.files.length){if(snap.idleStable&&!snap.blocked&&snap.state==='idle')await sendInPlace(j,snap);return;}
       if(!sameConfiguration(j,snap,s.settings)){await note(c.id,'El modelo o las herramientas han cambiado. Restaura la configuración del pendiente para continuar.');return;}
       if(snap.attachments.count||snap.attachments.unsupported){await note(c.id,'Se conservan los adjuntos de tu borrador. Envíalos o retíralos para continuar la cola.');return;}
       if(snap.blocked||!snap.idleStable||snap.state!=='idle')return;
       await note(c.id,'');
+      if(io.captureActive?.(c.id))return;
       const result=await io.page(a.tabId,{cmd:'localBegin',conversationId:c.id,localId:c.localId,token:a.token,text:j.text,expectedFiles:j.files,beforeUser:a.beforeUser});
       if(!result?.ok)return;
       const saved=await saveBackup(j,result.backup);
@@ -257,7 +259,7 @@ export function createCoordinator({store,io}) {
         catch(e){await fail(j.id,'Protección de borrador: '+e.message);return;}}
       if(!await live(j.id,'preparing'))return;
       // Persist BEFORE the only potentially irreversible operation. A restart never repeats it.
-      const {result:permit}=await change(state=>{const x=find(state,j.id);if(!x||x.status!=='preparing'||state.paused||state.conversations[x.conversationId].paused)return null;return markSubmitting(state,j.id,now());});
+      const {result:permit}=await change(state=>{const x=find(state,j.id);if(!x||x.status!=='preparing'||state.paused||state.conversations[x.conversationId].paused||io.captureActive?.(x.conversationId))return null;return markSubmitting(state,j.id,now());});
       if(!permit)return;
       try{
         // Clearing the queue can cancel before dispatch, but cannot retract a click already dispatched.
@@ -278,6 +280,7 @@ export function createCoordinator({store,io}) {
     if(!c)return;
     let jobs=s.jobs.filter(j=>j.conversationId===cid),h=s.helpers[cid];
     let j=jobs.find(x=>x.id===h?.jobId)||jobs.find(x=>['preparing','submitting','uncertain'].includes(x.status));
+    if(io.captureActive?.(cid)&&!['submitting','uncertain'].includes(j?.status))return;
     let tab=null;
     // A cached frame must not win over a conversation the user has reopened.
     // Do this BEFORE awaiting its status: a broken/frozen frame cannot delay recovery.
@@ -375,7 +378,7 @@ export function createCoordinator({store,io}) {
       return;
     }
     if(j?.status==='preparing'){
-      if(s.paused||c.paused)return;
+      if(s.paused||c.paused||io.captureActive?.(cid))return;
       await prep(j,snap);return;
     }
     if(c.waiting){
@@ -394,7 +397,7 @@ export function createCoordinator({store,io}) {
       if(snap.state==='idle'&&snap.idleStable){if(tab.cqFrame)await io.releaseBackground?.(tab.id);await change(s=>{if(s.helpers[cid]?.tabId===tab.id)delete s.helpers[cid];});idle.delete(tab.id);}return;
     }
     const candidate=jobs[0];
-    if(maintenance||maintained.has(cid)||s.paused||c.paused||c.waiting||candidate.status!=='queued'||io.canStart?.()===false)return;
+    if(maintenance||maintained.has(cid)||s.paused||c.paused||c.waiting||candidate.status!=='queued'||io.captureActive?.(cid)||io.canStart?.()===false)return;
     if(snap.oldUserscript){await fail(candidate.id,'Desactiva el userscript anterior y recarga ChatGPT.');return;}
     // Fresh internal contexts do not necessarily inherit the saved reasoning effort
     // or tool choice. Synchronize only the internal composer, never the user's one.
@@ -436,7 +439,7 @@ export function createCoordinator({store,io}) {
     if(!sameConfiguration(candidate,snap,s.settings)){await note(cid,'El modelo o las herramientas cambiaron desde que se encoló el mensaje. No se modificarán tus controles automáticamente.');return;}
     if(!await live(candidate.id,'queued'))return;
     await change(s=>{
-      const x=find(s,candidate.id);if(!x||x.status!=='queued'||s.paused||s.conversations[cid]?.paused)return;
+      const x=find(s,candidate.id);if(!x||x.status!=='queued'||s.paused||s.conversations[cid]?.paused||io.captureActive?.(cid))return;
       markPreparing(s,x.id,tab.id,snap,now()).attempt.stage='model';if(s.helpers[cid])s.helpers[cid].jobId=x.id;
     });
   }

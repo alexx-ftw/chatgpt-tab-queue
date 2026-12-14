@@ -10,7 +10,7 @@ import {createNativeUpdates,reattachPages} from './core/native-updates.mjs';
 import {collectDiagnostics} from './core/diagnostics.mjs';
 const CHANNEL='cq2',reports=new Map(),captures=new Map(),uiActivity=new Map();let bootPromise,timer,activeHandlers=0;
 const updates=createNativeUpdates({runtime:chrome.runtime,getState:store.getState,
- isBusy:()=>activeHandlers>0||[...captures.values()].some(t=>t>Date.now())||[...uiActivity.values()].some(t=>t>Date.now())});
+ isBusy:()=>activeHandlers>0||[...captures.values()].some(t=>t.expires>Date.now())||[...uiActivity.values()].some(t=>t>Date.now())});
 const topPage=createPageRPC({execute:args=>chrome.scripting.executeScript(args),func:globalThis.CQPage});
 const surfaces=createSurfaceIO({api:chrome,page:topPage,frameFunc:globalThis.CQFrame});
 const {page,listTabs}=surfaces;
@@ -29,6 +29,7 @@ async function changed(){
  chrome.runtime.sendMessage({channel:CHANNEL,type:'STATE_CHANGED'}).catch(()=>{});
 }
 const io={...surfaces,now:()=>Date.now(),changed,canStart:()=>!updates.pending,
+ captureActive:cid=>[...captures.values()].some(t=>t.expires>Date.now()&&t.conversationId===cid),
  busyHint:id=>[...reports.values()].some(r=>r.at>Date.now()-9000&&((r.pathId===id&&r.state==='busy')||r.sidebar?.some(x=>x.id===id&&x.working)))
 };
 const coordinator=createCoordinator({store,io});
@@ -52,14 +53,29 @@ async function handle(m,sender){
  const who=senderInfo(sender);await boot();
  switch(m.type){
   case 'PING':return {version:chrome.runtime.getManifest().version};
-  case 'CAPTURE_BEGIN':if(updates.pending)throw Error('Actualizando la extensión. Tu borrador no se ha tocado; vuelve a pulsar Tab en un momento.');captures.set(who.owner,Date.now()+300000);return true;
+  case 'CAPTURE_BEGIN':{
+   if(updates.pending)throw Error('Actualizando la extensión. Tu borrador no se ha tocado; vuelve a pulsar Tab en un momento.');
+   const cid=m.annotationConversationId||null;
+   if(cid){
+    if(who.ui)throw Error('Encola desde el cuadro de ChatGPT.');
+    const tab=await chrome.tabs.get(who.tabId),target=targetFromURL(tab.url,cid);
+    if(target.id!==cid||target.isNew)throw Error('El chat cambió antes de capturar las anotaciones.');
+    if(io.captureActive(cid))throw Error('Ya se está guardando una anotación en esta conversación.');
+   }
+   const lease={expires:Date.now()+300000,conversationId:cid};captures.set(who.owner,lease);
+   // Serialize against markSubmitting: an already dispatched click must finish
+   // before an annotation capture can detach any native context.
+   try{if(cid){const {result}=await store.changeState(s=>s.jobs.some(j=>j.conversationId===cid&&j.status==='submitting'));if(result)throw Error('Hay un envío en curso. El borrador se conserva; vuelve a encolar al terminar su confirmación.');}}
+   catch(e){if(captures.get(who.owner)===lease)captures.delete(who.owner);throw e;}
+   return true;
+  }
   case 'CAPTURE_END':captures.delete(who.owner);schedule();return true;
   case 'UI_ACTIVITY':if(who.ui){if(m.editing)uiActivity.set(who.owner,Date.now()+20000);else uiActivity.delete(who.owner);}return true;
   case 'UPDATE_INFO':return {version:chrome.runtime.getManifest().version,pending:updates.pending,url:chrome.runtime.getManifest().update_url||null};
   case 'CHECK_UPDATE':if(!who.ui)throw Error('Abre la vista de la extensión.');return chrome.runtime.requestUpdateCheck();
   case 'HELLO':case 'GET_STATE':return publicState(who.tabId);
   case 'REPORT':if(!who.ui){reports.set(who.tabId,{pathId:m.pathId,state:m.state,sidebar:Array.isArray(m.sidebar)?m.sidebar.slice(0,300):[],at:Date.now()});schedule();}return true;
-  case 'CAPTURE':if(who.ui)throw Error('Abre ChatGPT para encolar desde su cuadro.');return page(who.tabId,{cmd:'capture'});
+  case 'CAPTURE':if(who.ui)throw Error('Abre ChatGPT para encolar desde su cuadro.');return page(who.tabId,m.annotationCapture===true?{cmd:'captureAnnotated',expectedRoute:m.expectedRoute,expectedLocalId:m.expectedLocalId,sourceText:m.sourceText,annotationCount:m.annotationCount}:{cmd:'capture'});
   case 'ENQUEUE':{
    if(who.ui)throw Error('Encola desde el cuadro de ChatGPT.');
    const tab=await chrome.tabs.get(who.tabId),target=targetFromURL(tab.url,m.target?.id);
@@ -72,7 +88,7 @@ async function handle(m,sender){
   case 'CLEAR_COMPOSER':{
    const state=await store.getState(),job=state.jobs.find(j=>j.id===m.jobId);
    if(who.ui||!job||job.sourceTabId!==who.tabId||job.status!=='held')throw Error('El mensaje se ha retirado o cambió. No se ha tocado el borrador.');
-   return page(who.tabId,{cmd:'clear',conversationId:job.conversationId,localId:state.conversations[job.conversationId]?.localId,expectText:job.text,expectDoc:job.doc,expectedFiles:m.nativeFiles||[],sourceText:m.sourceText,sourceDoc:m.sourceDoc,selectedTexts:m.selectedTexts});
+   return page(who.tabId,{cmd:m.annotationEntries?.length?'clearAnnotated':'clear',conversationId:job.conversationId,localId:state.conversations[job.conversationId]?.localId,expectText:job.text,expectDoc:job.doc,expectedFiles:m.nativeFiles||[],sourceText:m.sourceText,sourceDoc:m.sourceDoc,selectedTexts:m.selectedTexts,annotationEntries:m.annotationEntries});
   }
   case 'RELEASE':{
    const {result:r}=await coordinator.change(s=>{const j=s.jobs.find(j=>j.id===m.id);if(!j||j.sourceTabId!==who.tabId||j.status!=='held')throw Error('El mensaje ya no está en espera.');j.status='queued';return true;});schedule();return r;
