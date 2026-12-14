@@ -305,7 +305,15 @@ globalThis.CQPage = function CQPage(args) {
     state=stop||composerBusy||statusBusy||typing||working?'busy':knownIdle?'idle':'unknown';
     activitySource=stop?'stop':composerBusy?'composer-busy':statusBusy?'profile-busy':typing?'typing':working?'task':knownIdle?'profile-idle':'unknown';
   }
-  function messageId(e){const parent=e?.closest('[data-chatgpt-search-message-ids],[data-message-id],[data-turn-key]');return parent?.getAttribute('data-chatgpt-search-message-ids')?.split(' ')[0]||parent?.getAttribute('data-message-id')||parent?.getAttribute('data-turn-key')||null;}
+  function messageId(e){
+    const parent=e?.closest('[data-accepted-prompt-id],[data-chatgpt-search-message-ids],[data-message-id],[data-turn-key]');
+    const accepted=parent?.getAttribute('data-accepted-prompt-id')?.trim();
+    const ids=(parent?.getAttribute('data-chatgpt-search-message-ids')||'').trim().split(/\s+/).filter(Boolean);
+    // Several user prompts can share a turn key. Prefer the actual accepted
+    // prompt identity, but never silently reconcile conflicting explicit IDs.
+    if(accepted)return ids.every(id=>id===accepted)?accepted:null;
+    return ids[0]||parent?.getAttribute('data-message-id')||parent?.getAttribute('data-turn-key')||null;
+  }
   const scope=dotForm?(dotScope||form):form?.closest('[data-app-shell-focus-area="main"]')||form?.closest('main')||document;
   const primaryUser='[data-user-message-bubble="true"],[data-message-author-role="user"]';
   const searchUser='[data-chatgpt-search-unit-key$=":user"][data-chatgpt-search-message-ids]';
@@ -314,7 +322,7 @@ globalThis.CQPage = function CQPage(args) {
       !e.closest(primaryUser)&&!e.querySelector(primaryUser)&&
       !e.closest('[data-message-author-role="assistant"],[data-chatgpt-search-unit-key$=":assistant"]')&&
       !e.querySelector('[data-message-author-role="assistant"],[data-chatgpt-search-unit-key$=":assistant"]')));
-  const users=dotForm?dotRows.filter(e=>e.matches('.self')):userCandidates.filter((e,i,a)=>!a.some(x=>x!==e&&e.contains(x)));
+  const users=dotForm?dotRows.filter(e=>e.matches('.self')):userCandidates.filter(visible).filter((e,i,a)=>!a.some(x=>x!==e&&visible(x)&&e.contains(x)));
   // Confirm the complete user message, never the first search-highlight block.
   // Reading is local and side-effect free. These variants retain formatting
   // markers; matching never strips punctuation or accepts a substring.
@@ -371,18 +379,40 @@ globalThis.CQPage = function CQPage(args) {
     return {id:messageId(e),text,textCandidates,files,imageCount:e.querySelectorAll('img').length,textRootCount:roots.length};
   }
   const lastUser=receipt(users.at(-1));
-  const turns=[...scope.querySelectorAll('[data-turn-key]')],turn=turns.at(-1);
-  let finalId=null;
+  const turns=[...scope.querySelectorAll('[data-turn-key]')].filter(visible),turn=turns.at(-1);
+  let finalId=null,completionSource=null;
   if(dotForm&&state==='idle'){
     const assistant=dotRows.filter(e=>!e.matches('.self')).at(-1);
     if(assistant&&dotRows.indexOf(assistant)>dotRows.indexOf(users.at(-1)))finalId=messageId(assistant);
-  }else if(turn&&state==='idle'){
-    const assistant=[...turn.querySelectorAll('[data-chatgpt-search-unit-key$=":assistant"],[data-message-author-role="assistant"]')].at(-1);
-    const finished=[...turn.querySelectorAll('button')].some(b=>/^(regenerate response|regenerate|volver a generar|regenerar respuesta)$/i.test(label(b)));
-    if(assistant&&finished)finalId=messageId(assistant);
+  }else if(turn&&!dotForm){
+    const modern=[...(turn.matches('[data-talvt-turn-state]')?[turn]:[]),...turn.querySelectorAll('[data-talvt-turn-state]')].filter(visible);
+    if(modern.length){
+      // Modern grouped turns expose their own terminal state. A Send/Voice
+      // button alone is not evidence that an incomplete turn has ended.
+      const completed=modern.every(e=>e.getAttribute('data-talvt-turn-state')==='complete');
+      completionSource=completed?'turn-unverified':'turn-incomplete';
+      if(state==='idle'&&completed){
+        const last=users.at(-1);
+        const finalSelector='[data-chatgpt-assistant-response][data-final-response]';
+        const order=[...turn.querySelectorAll(primaryUser+','+searchUser+','+finalSelector)];
+        const after=last&&turn.contains(last)?order.indexOf(last):-1;
+        const finals=order.filter(e=>e.matches(finalSelector))
+          .filter(e=>visible(e)&&after>=0&&order.indexOf(e)>after&&!last.contains(e)&&!e.contains(last));
+        // Ignore hidden activity summaries and intermediate responses. Use the
+        // actual response ID, not the turn key (shared by grouped prompts).
+        const response=finals.at(-1);
+        const ids=[...new Set((response?.getAttribute('data-chatgpt-search-message-ids')||'').trim().split(/\s+/).filter(Boolean))];
+        if(lastUser?.id&&ids.length===1&&ids[0]!==lastUser.id&&modern.some(e=>e.contains(response))){finalId=ids[0];completionSource='turn-complete';}
+      }
+      if(state==='idle'&&!finalId)state='unknown';
+    }else if(state==='idle'){
+      const assistant=[...turn.querySelectorAll('[data-chatgpt-search-unit-key$=":assistant"],[data-message-author-role="assistant"]')].filter(visible).at(-1);
+      const finished=[...turn.querySelectorAll('button')].some(b=>/^(regenerate response|regenerate|volver a generar|regenerar respuesta)$/i.test(label(b)));
+      if(assistant&&finished){finalId=messageId(assistant);if(finalId)completionSource='legacy-action';}
+    }
   }else if(state==='idle'){
-    const assistant=[...scope.querySelectorAll('[data-message-author-role="assistant"]')].at(-1);
-    if(assistant?.closest('article')?.querySelector('[data-testid="copy-turn-action-button"]'))finalId=messageId(assistant);
+    const assistant=[...scope.querySelectorAll('[data-message-author-role="assistant"]')].filter(visible).at(-1);
+    if(assistant?.closest('article')?.querySelector('[data-testid="copy-turn-action-button"]')){finalId=messageId(assistant);if(finalId)completionSource='legacy-action';}
   }
   let blocked='';
   if(navigator.onLine===false)blocked='Sin conexión';
@@ -396,7 +426,7 @@ globalThis.CQPage = function CQPage(args) {
     .filter(visible).map(e=>({label:words(label(e)||e.textContent)}))
     .filter(x=>x.label&&!/^(dictate|dictar|microphone|micrófono|select chatgpt model)$/i.test(x.label)):[];
   const model={engine:modelButton?words(modelButton.textContent):null,effort:reasoning?.getAttribute('data-selected-reasoning-effort')||null,effortLabel:reasoning?words(reasoning.querySelector('[class*="ModelPickerTriggerLabel"]')?.textContent||reasoning.textContent):null};
-  const snapshot={editorMethod:pmView()?'transaction':editor?.tagName==='TEXTAREA'?'textarea':editor?'native-edit':'unavailable',route,pathId,localId,surfaceKind:dotForm?(replyPanel?'dot-replies':'dot-main'):'chatgpt',activitySource,title:document.title.replace(/\s*[-|·]\s*ChatGPT\s*$/i,''),state,sendEnabled:!!send&&enabled(send),text:textOf(editor),attachments:{count:at.count,items:at.items,unsupported:at.unsupported,loading:at.loading,selections:at.selections.map(s=>s.text),selectionError:at.selectionError},blocked,lastUser,finalId,model,options,ready:!!editor&&(!dotKey||!!dotIdentity),oldUserscript:!!document.getElementById('eros-tab-queue')};
+  const snapshot={editorMethod:pmView()?'transaction':editor?.tagName==='TEXTAREA'?'textarea':editor?'native-edit':'unavailable',route,pathId,localId,surfaceKind:dotForm?(replyPanel?'dot-replies':'dot-main'):'chatgpt',activitySource,completionSource,title:document.title.replace(/\s*[-|·]\s*ChatGPT\s*$/i,''),state,sendEnabled:!!send&&enabled(send),text:textOf(editor),attachments:{count:at.count,items:at.items,unsupported:at.unsupported,loading:at.loading,selections:at.selections.map(s=>s.text),selectionError:at.selectionError},blocked,lastUser,finalId,model,options,ready:!!editor&&(!dotKey||!!dotIdentity),oldUserscript:!!document.getElementById('eros-tab-queue')};
   // Historical lookup is limited to the first user message after the saved
   // pre-send baseline. Never scan arbitrary old identical messages for a match.
   if(Object.hasOwn(args,'receiptAfter')){

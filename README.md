@@ -42,6 +42,13 @@ v0.5.1 database/client modules. It is a data-transfer tool, not an updater.
 Transfer files contain private data: never upload them to this repository.
 The transfer screen currently caps total attachment data at 256 MiB.
 
+## v0.7.2: detección de turnos completados
+
+- Compatibilidad con el nuevo historial de turnos agrupados: identifica `data-talvt-turn-state="complete"` y una respuesta final visible con ID explícito, situada después del último mensaje del usuario. Ya no depende del botón Regenerate response en esta estructura. Conserva la detección anterior para otros diseños y para dots.
+- Distingue los mensajes agrupados mediante sus IDs aceptados; ignora copias ocultas y respuestas intermedias. Un estado incompleto, contradictorio o sin respuesta final verificable no permite enviar prematuramente.
+- Los cambios de estado final en el historial activan una comprobación sin esperar al sondeo periódico. El diagnóstico incluye una categoría de la señal de finalización, sin copiar contenido del chat.
+- Pruebas con estructuras sintéticas derivadas de los selectores observados, no con el historial privado ni una sesión real. No se pulsa ningún control de revisión o aprobación de herramientas.
+
 ## v0.7.1: confirmación y limpieza de la cola
 
 - Las nuevas selecciones se transportan como citas Markdown ordinarias con los encabezados `Quoted context`, `Excerpt` y `Request`, evitando la envoltura anterior `Selected text` / `My request` que puede mostrarse como una tarjeta de selección nativa y ocultar parte del texto a la confirmación DOM. Se conservan todas las citas y su orden. Los pendientes existentes no se reescriben.

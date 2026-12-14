@@ -212,6 +212,7 @@
  function start(){
   heartbeat(true).catch(()=>{});
   const receiptSelector='[data-user-message-bubble="true"],[data-message-author-role="user"],[data-chatgpt-search-unit-key$=":user"]';
+  const completionSelector='[data-talvt-turn-state],[data-final-response]';
   observer=new MutationObserver(records=>{
    if(records.some(r=>{
     // React may remove only our sibling panel while keeping the same form.
@@ -221,11 +222,15 @@
     if(changed?.closest?.(FORM+',.typing-indicator,.typing-bubble,[data-orbit-profile-identity],[data-orbit-profile-trigger],[data-orbit-thread-only],.reply-chain-panel,[data-role="messages-scroll"],[data-role="reply-chain-scroll"]'))return true;
     // Receipt changes matter independently of the composer. Ignore streaming assistant text.
     if(state?.jobs?.length&&(changed?.closest?.(receiptSelector)||[...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1&&(n.matches?.(receiptSelector)||n.querySelector?.(receiptSelector)))))return true;
+    // Only react to completion markers or insertion/removal, not token streaming.
+    if(r.type==='attributes'&&r.target?.matches?.(completionSelector)&&['data-talvt-turn-state','data-final-response','hidden','aria-hidden','data-chatgpt-search-message-ids'].includes(r.attributeName))return true;
+    if(r.type==='attributes'&&['hidden','aria-hidden'].includes(r.attributeName)&&r.target?.querySelector?.(completionSelector))return true;
+    if(r.type==='childList'&&[...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1&&(n.matches?.(completionSelector)||n.querySelector?.(completionSelector))))return true;
     if(r.type==='attributes'&&r.target?.querySelector?.(FORM))return true;
     return [...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1&&(n.matches?.(FORM)||n.querySelector?.(FORM)));
    }))scheduleHeartbeat();
   });
-  observer.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['aria-label','disabled','aria-disabled','data-map-composer-conversation','data-above-composer-conversation-id','hidden','aria-hidden','inert','class','style','data-visible','data-active','data-message-id','data-chatgpt-search-message-ids','data-chatgpt-search-unit-key']});
+  observer.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['aria-label','disabled','aria-disabled','data-map-composer-conversation','data-above-composer-conversation-id','hidden','aria-hidden','inert','class','style','data-visible','data-active','data-message-id','data-chatgpt-search-message-ids','data-chatgpt-search-unit-key','data-talvt-turn-state','data-final-response','data-accepted-prompt-id']});
   interval=setInterval(()=>heartbeat(true).catch(()=>{}),5000);
   for(const name of ['pageshow','online','popstate'])listen(window,name,()=>heartbeat(true).catch(()=>{}));
   listen(document,'visibilitychange',()=>heartbeat(true).catch(()=>{}));

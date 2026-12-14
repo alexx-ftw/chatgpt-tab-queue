@@ -46,6 +46,7 @@ export async function collectDiagnostics(state,io,version){
     const p=await io.page(h.tabId,{cmd:'inspect',conversationId:cid,...(pending?{receiptAfter:pending.attempt?.beforeUser??null,expectedFiles:pending.files||[]}: {})});
     row.surface.page=p?{ready:!!p.ready,interface:interfaceSummary(p.interface),editorMethod:allowed(p.editorMethod,['transaction','textarea','native-edit','unavailable']),conversationId:p.pathId||null,state:allowed(p.state,['idle','busy','unknown']),sendEnabled:!!p.sendEnabled,blocked:!!p.blocked,blocker:reasonCategory(p.blocked),hasUser:!!p.lastUser?.id,hasFinal:!!p.finalId,attachmentCount:p.attachments?.count||0,unsupportedContext:!!p.attachments?.unsupported,effort:allowed(p.model?.effort,['none','minimal','low','medium','high','xhigh','max'],null)}:null;
     if(p&&['dot-main','dot-replies'].includes(p.surfaceKind)){row.surface.page.surfaceKind=p.surfaceKind;row.surface.page.activitySource=allowed(p.activitySource,['stop','composer-busy','profile-busy','typing','task','profile-idle','unknown']);}
+    if(p?.completionSource)row.surface.page.completionSource=allowed(p.completionSource,['turn-complete','turn-unverified','turn-incomplete','legacy-action']);
     if(p&&pending)row.surface.page.confirmation={
       baselineFound:p.receiptAnchorFound===true,baselineAmbiguous:p.receiptAnchorAmbiguous===true,
       hasCandidate:!!p.submittedUser?.id,latestMatches:receiptMatches(pending,p.lastUser),
