@@ -42,6 +42,13 @@ v0.5.1 database/client modules. It is a data-transfer tool, not an updater.
 Transfer files contain private data: never upload them to this repository.
 The transfer screen currently caps total attachment data at 256 MiB.
 
+## v0.7.4: cola de anotaciones nativas
+
+- Tab en el editor de una conversación existente abre temporalmente la tarjeta de anotaciones, captura las filas numeradas y vuelve a cerrar el desplegable. Las citas se transportan como Markdown ordinario bajo `Annotated context`, manteniendo su orden, los saltos de línea y los duplicados. Los campos de comentario de texto plano explícitamente reconocibles se incluyen por separado. También se conserva la solicitud escrita, las selecciones ordinarias y los archivos originales.
+- Antes de retirar la tarjeta se vuelve a abrir y verificar su contenido completo contra el mensaje ya persistido. Una discrepancia, un campo desconocido, un diálogo ajeno, un cambio de conversación o una intervención del usuario interrumpen la operación; nunca se pulsa Edit/Delete de las filas ni se envía un mensaje incompleto. Si ya hay un pendiente guardado, queda retenido para revisión. No se recrean los anclajes nativos al mensaje original.
+- Durante esta captura no se despachan otros mensajes de esa conversación; las demás colas continúan independientemente. Enter, menús y otras acciones nativas no se interceptan. No se añaden permisos ni se cambia el canal de auto-update.
+- El HTML recibido contiene dos filas de texto seleccionado sin comentarios. Las pruebas utilizan su estructura reproducida con texto sintético; el caso de comentarios usa un campo explícito de prueba, no una confirmación del formato real de todos los comentarios de ChatGPT. La sesión real no ha sido consultada ni modificada.
+
 ## v0.7.3: protección de anotaciones nativas
 
 - Reconoce la tarjeta de anotaciones nativas (`1 annotation`, `Remove annotations attachment`) como contexto opaco, no como archivo subido. El contador visible no proporciona el texto anotado ni los comentarios. El transporte completo de estas anotaciones sigue pendiente.

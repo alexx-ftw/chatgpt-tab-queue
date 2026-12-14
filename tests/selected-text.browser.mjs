@@ -32,10 +32,25 @@ window.addSelected=(text,numbered=false)=>{
  outer.append(surface,remove);document.querySelector('[data-composer-attachments]').append(outer);
 };
 window.nativeSentAnnotations=[];window.annotationRemovals=0;window.nativeTabObserved=0;
-window.addAnnotations=(count=1)=>{
- const card=document.createElement('span');card.className='group/composer-attachment';
+window.annotationClicks={open:0,close:0,edit:0,delete:0};
+window.addAnnotations=(rows=1,config={})=>{
+ const count=Array.isArray(rows)?rows.length:rows,card=document.createElement('span');card.className='group/composer-attachment';
  const pill=document.createElement('button');pill.type='button';pill.dataset.composerAttachmentPill='true';pill.setAttribute('aria-haspopup','dialog');pill.setAttribute('aria-expanded','false');pill.textContent=count+' annotation'+(count===1?'':'s');
- const remove=document.createElement('button');remove.type='button';remove.setAttribute('aria-label','Remove annotations attachment');remove.textContent='×';remove.onclick=()=>{annotationRemovals++;card.remove();sync()};
+ const remove=document.createElement('button');remove.type='button';remove.setAttribute('aria-label','Remove annotations attachment');remove.textContent='×';let popup=null;
+ const close=()=>{popup?.remove();popup=null;pill.setAttribute('aria-expanded','false');pill.dataset.state='closed';};
+ remove.onclick=()=>{annotationRemovals++;close();card.remove();sync()};
+ if(Array.isArray(rows)){
+  pill.dataset.fixtureRows=JSON.stringify(rows);if(!config.noControls)pill.setAttribute('aria-controls','fixture-annotation-popover');
+  pill.onclick=()=>{if(popup){annotationClicks.close++;close();return;}annotationClicks.open++;pill.setAttribute('aria-expanded','true');pill.dataset.state='open';
+   const show=()=>{if(!card.isConnected||pill.getAttribute('aria-expanded')!=='true')return;popup=document.createElement('div');popup.dataset.radixPopperContentWrapper='';const dialog=document.createElement('div');dialog.id='fixture-annotation-popover';dialog.setAttribute('role','dialog');dialog.dataset.slot='popover-content';dialog.dataset.state='open';dialog.tabIndex=-1;const list=document.createElement('ol');
+    const values=JSON.parse(pill.dataset.fixtureRows);for(const [i,n] of values.entries()){
+     const row=document.createElement('li'),button=document.createElement('button'),number=document.createElement('span'),fields=document.createElement('span'),controls=document.createElement('div');button.type='button';number.textContent=(i+1)+'.';
+     const addField=(heading,text)=>{const field=document.createElement('span'),name=document.createElement('span'),value=document.createElement('span');name.textContent=heading;value.className='whitespace-pre-wrap';value.style.whiteSpace='pre-wrap';value.textContent=text;field.append(name,value);fields.append(field);};
+     addField('Selected text:',n.text);if(n.comment!==undefined)addField(config.unknownComment?'Unknown:':'Comment:',n.comment);button.append(number,fields);
+     for(const kind of ['Edit','Delete']){const b=document.createElement('button');b.type='button';b.setAttribute('aria-label',kind+' annotation '+(i+1));b.addEventListener('click',()=>annotationClicks[kind.toLowerCase()]++);controls.append(b);}row.append(button,controls);list.append(row);
+    }dialog.append(list);popup.append(dialog);document.body.append(popup);dialog.focus({preventScroll:true});};
+   if(config.delay)setTimeout(show,config.delay);else show();};
+ }
  card.append(pill,remove);document.querySelector('[data-composer-attachments]').append(card);sync();
 };
 document.addEventListener('keydown',e=>{if(e.key==='Tab'&&!e.defaultPrevented)nativeTabObserved++});
@@ -57,9 +72,9 @@ async function setup(){
  globalThis.__emit=()=>{__state.revision++;for(const f of __listeners)f({channel:'cq2',type:'STATE_CHANGED'},{id:'fixture'},()=>{})};
  globalThis.chrome={runtime:{id:'fixture',getManifest:()=>({version:'0.6.6'}),onMessage:{addListener(f){__listeners.push(f)},removeListener(f){__listeners=__listeners.filter(x=>x!==f)}},async sendMessage(m){__calls.push(m.type);try{let value=true;switch(m.type){
  case 'GET_STATE':case 'HELLO':value=structuredClone(__state);break;
- case 'CAPTURE':value=CQPage({cmd:'capture'});break;
+ case 'CAPTURE':value=await CQPage(m.annotationCapture?{cmd:'captureAnnotated',expectedRoute:m.expectedRoute,expectedLocalId:m.expectedLocalId,sourceText:m.sourceText,annotationCount:m.annotationCount}:{cmd:'capture'});break;
  case 'ENQUEUE':{const id=crypto.randomUUID();__state.jobs.push({id,conversationId:m.target.id,text:m.text,doc:m.doc,files:m.fileIds.map(id=>({...__files.get(id),bytes:undefined})),status:'held'});value={id};__emit();break;}
- case 'CLEAR_COMPOSER':{if(globalThis.__changeOrdinalBeforeClear)document.querySelector('[data-composer-markdown] ol').setAttribute('start','8');if(globalThis.__changeBeforeClear){document.querySelector('.whitespace-pre-wrap').textContent='New context';document.querySelector('[data-composer-markdown]').textContent='New request';}const j=__state.jobs.find(j=>j.id===m.jobId);value=await CQPage({cmd:'clear',conversationId:j.conversationId,expectText:j.text,expectDoc:j.doc,expectedFiles:m.nativeFiles||[],sourceText:m.sourceText,sourceDoc:m.sourceDoc,selectedTexts:m.selectedTexts});break;}
+ case 'CLEAR_COMPOSER':{if(globalThis.__changeOrdinalBeforeClear)document.querySelector('[data-composer-markdown] ol').setAttribute('start','8');if(globalThis.__changeBeforeClear){document.querySelector('.whitespace-pre-wrap').textContent='New context';document.querySelector('[data-composer-markdown]').textContent='New request';}if(globalThis.__changeAnnotationBeforeClear){const p=document.querySelector('[data-composer-attachment-pill]');const rows=JSON.parse(p.dataset.fixtureRows);rows[0].text='Changed annotation';p.dataset.fixtureRows=JSON.stringify(rows);}const j=__state.jobs.find(j=>j.id===m.jobId);value=await CQPage({cmd:m.annotationEntries?.length?'clearAnnotated':'clear',conversationId:j.conversationId,expectText:j.text,expectDoc:j.doc,expectedFiles:m.nativeFiles||[],sourceText:m.sourceText,sourceDoc:m.sourceDoc,selectedTexts:m.selectedTexts,annotationEntries:m.annotationEntries});break;}
  case 'RELEASE':__state.jobs.find(j=>j.id===m.id).status='queued';__emit();break;
  case 'FILE_BEGIN':{const id=crypto.randomUUID();value={...m.meta,id};__files.set(id,{...value,bytes:[]});break;}
  case 'FILE_PART':__files.get(m.id).bytes.push(...Array.from(atob(m.data),c=>c.charCodeAt(0)));break;
@@ -174,12 +189,12 @@ try{
   assert.equal(await s.page.locator('[aria-label^="Remove selected text"]').count(),0);assert.equal(await s.page.locator('#cq2-panel .job').count(),1);
  });
  await run('annotation-only Tab stays native and does not create an incomplete pending message',async s=>{
-  await s.page.evaluate('addAnnotations(1)');await s.editor.focus();await s.editor.press('Tab');await s.page.waitForTimeout(300);
+  await s.page.evaluate('addAnnotations(101)');await s.editor.focus();await s.editor.press('Tab');await s.page.waitForTimeout(300);
   assert.match(await s.page.locator('#cq2-notice').innerText(),/anotaciones nativas/i);assert.equal(await s.page.evaluate('nativeTabObserved'),1);assert.equal(await s.page.evaluate('annotationRemovals'),0);
   assert.equal(await s.iso('__state.jobs.length'),0);assert.equal(await s.iso('__calls.some(x=>["CAPTURE_BEGIN","ENQUEUE","FILE_BEGIN","CLEAR_COMPOSER"].includes(x))'),false);assert.equal(await s.page.locator('[aria-label="Remove annotations attachment"]').count(),1);
  });
  await run('annotation with PDF and selected text preserves every part of the native draft',async s=>{
-  await selected(s,['Keep the selection'],'Keep the request');await s.page.locator('input[type=file]').setInputFiles({name:'report.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4 fixture')});await s.page.evaluate('addAnnotations(3)');await s.editor.focus();await s.editor.press('Tab');await s.page.waitForTimeout(300);
+  await selected(s,['Keep the selection'],'Keep the request');await s.page.locator('input[type=file]').setInputFiles({name:'report.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4 fixture')});await s.page.evaluate('addAnnotations(3)');await s.editor.focus();await s.editor.press('Tab');await s.page.locator('#cq2-notice').waitFor({state:'visible'});
   assert.equal(await s.editor.innerText(),'Keep the request');assert.equal(await s.page.locator('.whitespace-pre-wrap').innerText(),'Keep the selection');assert.equal(await s.page.locator('[data-file-name="report.pdf"]').count(),1);assert.equal(await s.page.locator('[data-composer-attachment-pill]').innerText(),'3 annotations');assert.equal(await s.page.evaluate('annotationRemovals'),0);assert.equal(await s.iso('__state.jobs.length'),0);assert.equal(await s.iso('__calls.includes("FILE_BEGIN")'),false);
  });
  await run('native Enter still sends an annotation-only message without queue interception',async s=>{
@@ -189,6 +204,24 @@ try{
   await draft(s,'Existing pending');const j=await tab(s,'Existing pending');await s.page.evaluate('addAnnotations(1);finish()');await draft(s,'New draft');await s.page.waitForTimeout(250);assert.match(await s.page.locator('#cq2-panel .queue-notice').innerText(),/anotaciones nativas/);
   const r=await s.iso('CQPage('+JSON.stringify({cmd:'localSend',text:j.text,doc:j.doc,token:'annotation-blocked',expectText:'New draft',beforeUser:null,options:[]})+')');assert.equal(r.clicked,false);assert.equal(await s.editor.innerText(),'New draft');assert.equal(await s.page.evaluate('sent.length'),0);assert.equal(await s.page.evaluate('annotationRemovals'),0);
   await s.page.locator('[aria-label="Remove annotations attachment"]').click();await s.editor.focus();await s.editor.press('Tab');await s.page.waitForTimeout(750);assert.equal(await s.iso('__state.jobs.length'),2);assert.equal(await s.iso('__state.jobs[1].text'),'New draft');assert.equal((await s.editor.innerText()).trim(),'');
+ });
+ const notesText=(notes,request='',selections=[])=>'# Annotated context:\n\n'+notes.map((n,i)=>'## Note '+(i+1)+'\n\n'+n.text.split('\n').map(l=>'> '+l).join('\n')+(n.comment===undefined?'':'\n\nComment:\n\n'+n.comment)).join('\n\n')+'\n\n'+(selections.length?quote(selections,request):'## Request:\n\n'+request);
+ await run('annotation-only queue captures two complete ordered notes and removes the native card only after persistence',async s=>{
+  const notes=[{text:'First excerpt\n  preserved indentation'},{text:'Second excerpt'}];await s.page.evaluate(n=>addAnnotations(n),notes);await s.editor.focus();const j=await tab(s,notesText(notes));
+  assert.equal(j.files.length,0);assert.equal(j.doc,null);assert.equal(await s.page.evaluate('annotationRemovals'),1);assert.deepEqual(await s.page.evaluate('annotationClicks'),{open:2,close:1,edit:0,delete:0});assert.equal(await s.page.locator('[data-composer-attachment-pill]').count(),0);assert.equal(await s.page.locator('[role=dialog]').count(),0);assert.equal(await s.iso('__calls.includes("FILE_BEGIN")'),false);
+  await draft(s,'Next native draft');await s.page.evaluate('finish()');const r=await s.iso('CQPage('+JSON.stringify({cmd:'localSend',text:j.text,doc:j.doc,token:'annotation-send',expectText:'Next native draft',beforeUser:null,options:[]})+')');assert.equal(r.clicked,true);assert.equal(r.restored,true);assert.equal(await s.editor.innerText(),'Next native draft');assert.deepEqual(await s.page.evaluate('sent'),[j.text.trim()]);assert.equal(receiptMatches({...j,attempt:{beforeUser:null}},(await s.iso('CQPage({cmd:"inspect"})')).lastUser),true);
+ });
+ await run('annotation with explicit comment, selection and PDF retains the exact queued text and file bytes',async s=>{
+  const notes=[{text:'First note',comment:'Change this\nSecond line'},{text:'Second note'}];await selected(s,['Ordinary quote'],'My request');await s.page.evaluate(n=>addAnnotations(n,{noControls:true}),notes);const bytes=Buffer.from('%PDF-1.4 fixture\x00\xff','latin1');await s.page.locator('input[type=file]').setInputFiles({name:'report.pdf',mimeType:'application/pdf',buffer:bytes});const j=await tab(s,notesText(notes,'My request',['Ordinary quote']));assert.equal(j.files.length,1);assert.deepEqual(await s.iso('__files.get('+JSON.stringify(j.files[0].id)+').bytes'),[...bytes]);assert.equal(await s.page.locator('[data-composer-attachment-pill],[data-file-name],[aria-label^="Remove selected text"]').count(),0);assert.equal(await s.page.evaluate('annotationRemovals'),1);
+ });
+ await run('same annotation count with changed text during persistence keeps new annotations and held job',async s=>{
+  const notes=[{text:'Original note'}];await draft(s,'Request');await s.page.evaluate(n=>addAnnotations(n),notes);await s.iso('__changeAnnotationBeforeClear=true');await s.editor.press('Tab');await s.page.locator('#cq2-notice').waitFor({state:'visible'});const j=await s.iso('__state.jobs[0]');assert.equal(j.status,'held');assert.equal(j.text,notesText(notes,'Request'));assert.equal(await s.page.evaluate('annotationRemovals'),0);assert.equal(await s.editor.innerText(),'Request');assert.equal(await s.iso('__calls.includes("RELEASE")'),false);assert.equal(await s.page.locator('[role=dialog]').count(),0);
+ });
+ await run('unknown annotation field refuses capture without removing the card or editing the draft',async s=>{
+  await draft(s,'Keep request');await s.page.evaluate(()=>addAnnotations([{text:'Excerpt',comment:'Unknown structure'}],{unknownComment:true}));await s.editor.press('Tab');await s.page.locator('#cq2-notice').waitFor({state:'visible'});assert.equal(await s.iso('__state.jobs.length'),0);assert.equal(await s.page.evaluate('annotationRemovals'),0);assert.equal(await s.editor.innerText(),'Keep request');assert.equal(await s.page.locator('[role=dialog]').count(),0);assert.equal(await s.iso('__calls.includes("FILE_BEGIN")'),false);
+ });
+ await run('trusted user input during delayed annotation opening cancels capture without discarding changes',async s=>{
+  await draft(s,'Original request');await s.page.evaluate(()=>addAnnotations([{text:'Excerpt'}],{delay:400}));await s.editor.press('Tab');await s.page.waitForFunction(()=>annotationClicks.open===1);await s.editor.focus();await s.page.keyboard.type(' changed');await s.page.locator('#cq2-notice').waitFor({state:'visible'});assert.equal(await s.iso('__state.jobs.length'),0);assert.equal(await s.page.evaluate('annotationRemovals'),0);assert.match(await s.editor.innerText(),/changed/);assert.equal(await s.iso('__calls.includes("ENQUEUE")'),false);
  });
  const out={passed:results.filter(x=>x.passed).length,total:results.length,results,errors,environment:'Isolated Chromium profile; real DOM, MAIN/ISOLATED boundary, intercepted fixture requests and mocked runtime RPC. Browser connector is read-only. No live account or personal profile.'};
  if(process.env.CQ_RESULTS)writeFileSync(process.env.CQ_RESULTS,JSON.stringify(out,null,2));console.log(JSON.stringify({passed:out.passed,total:out.total,errors}));if(out.passed!==out.total||errors.length)process.exitCode=1;

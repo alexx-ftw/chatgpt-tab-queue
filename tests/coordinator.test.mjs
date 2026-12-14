@@ -228,3 +228,14 @@ test('committed confirmation succeeds despite transient file cleanup failure; ne
  const {f,j}=await opaqueReceiptFixture();await f.store.changeState(s=>{s.jobs[0].files=[{id:'file-a',name:'example.pdf',size:1,type:'application/pdf'}];});f.files.set('file-a',{});let failures=0;const remove=f.store.deleteFile;f.store.deleteFile=async id=>{if(!failures++)throw Error('temporary storage error');return remove(id);};
  assert.equal(await f.c.confirmDelivered(j.id),true);assert.equal(f.s.jobs.length,0);assert.equal(f.files.size,1);await steps(f,2);assert.equal(f.files.size,0);assert.equal(f.s.history.length,1);
 });
+test('annotation capture only delays the affected conversation and releases its queue afterward',async()=>{
+ const f=fixture();f.add(A,'annotated lane');f.add(B,'independent lane');let active=true;f.io.captureActive=id=>active&&id===A;
+ await steps(f,12);assert.deepEqual(f.s.jobs.map(j=>j.conversationId),[A]);assert.equal(f.pages.get(8).lastUser.text,'independent lane');assert.equal(f.pages.get(4).lastUser.id,'old');
+ active=false;await steps(f,12);assert.equal(f.s.jobs.length,0);assert.equal(f.pages.get(4).lastUser.text,'annotated lane');
+});
+test('annotation capture beginning during preparation blocks the send permit',async()=>{
+ const f=fixture();f.add();let active=false;f.io.captureActive=id=>active&&id===A;const page=f.io.page;let once=true;
+ f.io.page=async(id,args)=>{const r=await page(id,args);if(once&&id===4&&args.cmd==='capture'){once=false;active=true;}return r;};
+ await steps(f,8);assert.equal(f.s.jobs[0].status,'preparing');assert.ok(!f.calls.some(c=>c[0]==='page'&&['send','localSend'].includes(c[2])));
+ active=false;await steps(f,12);assert.equal(f.s.jobs.length,0);assert.equal(f.calls.filter(c=>c[0]==='page'&&['send','localSend'].includes(c[2])).length,1);
+});

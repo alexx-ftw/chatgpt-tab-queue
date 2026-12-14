@@ -2,13 +2,14 @@
 'use strict';
 /** Match captured File objects to native composer cards; ambiguous references are never discarded. */
 function selectCapturedFiles(attachments,captured){
- if(attachments.annotationError||(attachments.items||[]).some(card=>card.kind==='annotation'))throw Error(attachments.annotationError||'Las anotaciones nativas no se pueden copiar completas a la cola todavía. El borrador sigue intacto.');
+ const annotationCards=(attachments.items||[]).filter(card=>card.kind==='annotation'),notes=attachments.annotationEntries;
+ if(attachments.annotationError||(!annotationCards.length&&Array.isArray(notes)&&notes.length)||(annotationCards.length&&(annotationCards.length!==1||!Array.isArray(notes)||!notes.length||notes.length!==annotationCards[0].annotationCount||notes.some(n=>typeof n?.text!=='string'||!n.text.trim()||(n.comment!==null&&(typeof n.comment!=='string'||!n.comment.trim()))))))throw Error(attachments.annotationError||'No se puede verificar el contenido completo de las anotaciones nativas. El borrador sigue intacto.');
  if(attachments.selectionError)throw Error(attachments.selectionError);
  if(attachments.unsupported)throw Error('Este adjunto o referencia nativa todavía no se puede conservar con seguridad en la cola. El borrador sigue intacto y puedes enviarlo normalmente con Enter.');
  if(!attachments.count)return [];
  const rest=[...captured],selected=[];
  const allCards=attachments.items||[];
- const cards=allCards.filter(card=>card.kind!=='selection');
+ const cards=allCards.filter(card=>card.kind!=='selection'&&card.kind!=='annotation');
  if(allCards.some(card=>card.kind==='selection'&&(typeof card.text!=='string'||!card.text.trim())))throw Error('No se puede leer el texto de la selección. El borrador se conserva.');
  if(allCards.length!==attachments.count)throw Error('No se reconocen todos los adjuntos. El borrador se conserva; vuelve a adjuntar esos archivos con el adjuntador normal de ChatGPT.');
  for(const card of cards){

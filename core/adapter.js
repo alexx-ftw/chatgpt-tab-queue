@@ -238,21 +238,22 @@ globalThis.CQPage = function CQPage(args) {
     const pills=[...new Set(areas.flatMap(a=>[...a.querySelectorAll('button[data-composer-attachment-pill="true"][aria-haspopup="dialog"]')]))]
       .filter(p=>visible(p)&&!p.closest('[data-file-name]')&&annotationPillCount(p)!==null);
     const annotationRemovers=removers.filter(b=>REMOVE_ANNOTATIONS.test(label(b))&&!b.closest('[data-file-name]'));
-    const byRemove=new Map(),claimed=new Set();
+    const byRemove=new Map(),claimed=new Set(),groups=[];
     for(const b of annotationRemovers){
-      let pill=null;
+      let pill=null,card=null;
       for(let node=b.parentElement;node&&node!==form&&!areas.includes(node);node=node.parentElement){
         if(removers.filter(r=>node.contains(r)).length!==1)break;
         const inside=pills.filter(p=>node.contains(p));
-        if(inside.length){if(inside.length===1)pill=inside[0];break;}
+        if(inside.length){if(inside.length===1){pill=inside[0];card=node;}break;}
       }
-      if(pill)claimed.add(pill);
+      if(pill){claimed.add(pill);if(card.children.length===2&&card.children[0]===pill&&card.children[1]===b&&[...card.childNodes].every(n=>n.nodeType===1||(n.nodeType===3&&!n.nodeValue.trim())))groups.push({pill,card,remove:b,count:annotationPillCount(pill)});}
       byRemove.set(b,pill?annotationPillCount(pill):null);
     }
     const has=annotationRemovers.length>0||pills.length>0;
     const count=pills.reduce((sum,p)=>sum+annotationPillCount(p),0);
-    return {byRemove,unclaimed:pills.filter(p=>!claimed.has(p)),count:has&&([...byRemove.values()].some(n=>n===null)||count>10000)?null:count,
-      error:has?'Las anotaciones nativas no se pueden copiar completas a la cola todavía. El borrador sigue intacto; puedes enviarlas normalmente con Enter o Enviar.':''};
+    const group=groups.length===1&&annotationRemovers.length===1&&pills.length===1&&groups[0].count<=100?groups[0]:null;
+    return {byRemove,group,unclaimed:pills.filter(p=>!claimed.has(p)),count:has&&([...byRemove.values()].some(n=>n===null)||count>10000)?null:count,
+      error:has?'Las anotaciones nativas requieren comprobar el desplegable completo. El borrador se conserva; Enter y Enviar funcionan normalmente.':''};
   }
   function attachments(){
     if(!form)return {count:0,items:[],unsupported:false,loading:false,remove:[],selections:[],selectionError:'',annotationCount:0,annotationError:''};
@@ -264,7 +265,7 @@ globalThis.CQPage = function CQPage(args) {
     // Some legacy upload cards sit directly inside the form.
     if(!areas.length)for(const b of form.querySelectorAll('button'))if(/^(remove|quitar|eliminar) (file|archivo|attachment|adjunto|image|imagen)/i.test(label(b))&&visible(b))remove.push(b);
     const annotations=nativeAnnotations(active,remove);
-    const selections=[],covered=[];let selectionError='';
+    const selections=[],covered=annotations.group?[annotations.group.card]:[];let selectionError='';
     const items=remove.map(b=>{
       if(annotations.byRemove.has(b))return {kind:'annotation',annotationCount:annotations.byRemove.get(b),label:'Anotaciones nativas',image:false,name:null};
       if(REMOVE_SELECTION.test(label(b))){
@@ -296,15 +297,16 @@ globalThis.CQPage = function CQPage(args) {
       if(opaqueReference(node)||/^(IMG|VIDEO|AUDIO|CANVAS|IFRAME|INPUT|BUTTON)$/i.test(node.tagName))return true;
       return [...node.childNodes].some(unaccounted);
     }
-    const unexplainedSelectionCompanion=selections.length>0&&active.some(unaccounted);
-    const unsupported=!!annotations.error||!!selectionError||unexplainedSelectionCompanion||inlineContexts().unsupported||!!(portal&&[...portal.children].some(visible))||(count>0&&remove.length!==count);
+    const unexplainedSelectionCompanion=(selections.length>0||!!annotations.group)&&active.some(unaccounted);
+    const otherUnsupported=!!selectionError||unexplainedSelectionCompanion||inlineContexts().unsupported||!!(portal&&[...portal.children].some(visible))||(count>0&&remove.length!==count);
+    const unsupported=!!annotations.error||otherUnsupported;
     const loading=active.some(a=>[...a.querySelectorAll('[role="progressbar"],[aria-busy="true"],[data-state="uploading"],[class*="animate-spin"]')].some(visible));
-    return {count,items,unsupported,loading,remove,selections,selectionError,annotationCount:annotations.count,annotationError:annotations.error};
+    return {count,items,unsupported,otherUnsupported,loading,remove,selections,selectionError,annotationGroup:annotations.group,annotationCount:annotations.count,annotationError:annotations.error};
   }
   const at=attachments();
   const fileNameMatches=(card,name)=>card.name?card.name===name:(' '+words(card.label)+' ').includes(' '+words(name)+' ');
-  function matchesFiles(files,expectedSelections=[]){
-    if(at.unsupported||!sameSelections(at.selections.map(s=>s.text),expectedSelections)||at.count!==files.length+expectedSelections.length)return false;
+  function matchesFiles(files,expectedSelections=[],verifiedAnnotations=false){
+    if((verifiedAnnotations?(!at.annotationGroup||at.otherUnsupported):at.unsupported)||!sameSelections(at.selections.map(s=>s.text),expectedSelections)||at.count!==files.length+expectedSelections.length+(verifiedAnnotations?1:0))return false;
     const remaining=at.items.filter(item=>item.kind==='file');
     for(const f of files){let i=remaining.findIndex(x=>fileNameMatches(x,f.name));
       if(i<0&&String(f.type).startsWith('image/'))i=remaining.findIndex(x=>x.image);
@@ -457,7 +459,7 @@ globalThis.CQPage = function CQPage(args) {
     .filter(visible).map(e=>({label:words(label(e)||e.textContent)}))
     .filter(x=>x.label&&!/^(dictate|dictar|microphone|micrófono|select chatgpt model)$/i.test(x.label)):[];
   const model={engine:modelButton?words(modelButton.textContent):null,effort:reasoning?.getAttribute('data-selected-reasoning-effort')||null,effortLabel:reasoning?words(reasoning.querySelector('[class*="ModelPickerTriggerLabel"]')?.textContent||reasoning.textContent):null};
-  const snapshot={editorMethod:pmView()?'transaction':editor?.tagName==='TEXTAREA'?'textarea':editor?'native-edit':'unavailable',route,pathId,localId,surfaceKind:dotForm?(replyPanel?'dot-replies':'dot-main'):'chatgpt',activitySource,completionSource,title:document.title.replace(/\s*[-|·]\s*ChatGPT\s*$/i,''),state,sendEnabled:!!send&&enabled(send),text:textOf(editor),attachments:{count:at.count,items:at.items,unsupported:at.unsupported,loading:at.loading,selections:at.selections.map(s=>s.text),selectionError:at.selectionError,annotationCount:at.annotationCount,annotationError:at.annotationError},blocked,lastUser,finalId,model,options,ready:!!editor&&(!dotKey||!!dotIdentity),oldUserscript:!!document.getElementById('eros-tab-queue')};
+  const snapshot={editorMethod:pmView()?'transaction':editor?.tagName==='TEXTAREA'?'textarea':editor?'native-edit':'unavailable',route,pathId,localId,surfaceKind:dotForm?(replyPanel?'dot-replies':'dot-main'):'chatgpt',activitySource,completionSource,title:document.title.replace(/\s*[-|·]\s*ChatGPT\s*$/i,''),state,sendEnabled:!!send&&enabled(send),text:textOf(editor),attachments:{count:at.count,items:at.items,unsupported:at.unsupported,loading:at.loading,selections:at.selections.map(s=>s.text),selectionError:at.selectionError,annotationCount:at.annotationCount,annotationError:at.annotationError,annotationCaptureAvailable:!!pathId&&!!at.annotationGroup&&!at.otherUnsupported},blocked,lastUser,finalId,model,options,ready:!!editor&&(!dotKey||!!dotIdentity),oldUserscript:!!document.getElementById('eros-tab-queue')};
   // Historical lookup is limited to the first user message after the saved
   // pre-send baseline. Never scan arbitrary old identical messages for a match.
   if(Object.hasOwn(args,'receiptAfter')){
@@ -475,6 +477,131 @@ globalThis.CQPage = function CQPage(args) {
     // a textual quote, since native selection anchors cannot be recreated safely.
     return {...snapshot,doc,selection:v?{from:v.state.selection.from,to:v.state.selection.to}:null,
       queueText:quotedMessage(snapshot.text,at.selections.map(s=>s.text)),queueDoc:at.selections.length?null:doc};
+  }
+  const annotationFailure=()=>Error('No se pudo verificar el contenido completo de las anotaciones nativas. El borrador se conserva.');
+  const annotationEqual=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((x,i)=>x.text===b[i]?.text&&x.comment===b[i]?.comment);
+  function annotationDialog(group){
+    if(!group||group.pill.getAttribute('aria-expanded')!=='true')return null;
+    const candidates=[...document.querySelectorAll('[role="dialog"][data-slot="popover-content"][data-state="open"]')]
+      .filter(e=>visible(e)&&e.closest('[data-radix-popper-content-wrapper]'));
+    if(candidates.length!==1)return null;
+    const dialog=candidates[0],controls=group.pill.getAttribute('aria-controls');
+    if(controls&&dialog.getAttribute('id')!==controls)return null;
+    const blocking=[...document.querySelectorAll('[role="dialog"],[role="menu"],[role="listbox"]')].filter(e=>visible(e)&&!allowedDialog(e));
+    return blocking.length===1&&blocking[0]===dialog?dialog:null;
+  }
+  function readAnnotationRows(group){
+    const dialog=annotationDialog(group);if(!dialog)throw annotationFailure();
+    const lists=[...dialog.querySelectorAll('ol')],list=lists[0];
+    if(lists.length!==1||!visible(list)||list.children.length!==group.count||
+       dialog.querySelector('input,textarea,[contenteditable="true"],iframe,video,audio,canvas,object,embed,img')||
+       words(dialog.textContent)!==words(list.textContent)||dialog.querySelectorAll('button').length!==3*group.count)throw annotationFailure();
+    const bare=e=>[...e.childNodes].every(n=>n.nodeType===1||(n.nodeType===3&&!n.nodeValue.trim()));
+    const span=e=>e?.tagName==='SPAN';
+    const result=[];
+    for(const [i,row] of [...list.children].entries()){
+      const n=i+1;if(row.tagName!=='LI'||!visible(row)||row.children.length!==2||!bare(row))throw annotationFailure();
+      const [opener,controls]=row.children,buttons=[...controls.querySelectorAll('button')];
+      if(opener.tagName!=='BUTTON'||!visible(opener)||opener.children.length!==2||!bare(opener)||buttons.length!==2||
+         !buttons.every(visible)||!new RegExp(`^(?:Edit annotation|Editar anotaci[oó]n) ${n}$`,'i').test(label(buttons[0]))||
+         !new RegExp(`^(?:Delete annotation|Eliminar anotaci[oó]n) ${n}$`,'i').test(label(buttons[1])))throw annotationFailure();
+      const [index,fields]=opener.children;
+      if(!span(index)||index.children.length||words(index.textContent)!==n+'.'||!span(fields)||!bare(fields)||fields.children.length<1||fields.children.length>2||words(controls.textContent))throw annotationFailure();
+      const values={text:null,comment:null};
+      for(const field of fields.children){
+        if(!span(field)||!visible(field)||!bare(field)||field.children.length!==2)throw annotationFailure();
+        const [heading,value]=field.children;
+        if(!span(heading)||!span(value)||heading.children.length||value.children.length||!visible(heading)||!visible(value)||
+           !value.matches('.whitespace-pre-wrap')||opaqueReference(field)||opaqueReference(value))throw annotationFailure();
+        const name=words(heading.textContent),key=/^(selected text|texto seleccionado):$/i.test(name)?'text':/^(comment|your comment|annotation|comentario|tu comentario|anotaci[oó]n):$/i.test(name)?'comment':null;
+        if(!key||values[key]!==null)throw annotationFailure();
+        const text=String(value.textContent).replace(/\r\n?/g,'\n');
+        if(!text.trim()||text.length>2000000)throw annotationFailure();values[key]=text;
+      }
+      if(values.text===null)throw annotationFailure();result.push(values);
+    }
+    return result;
+  }
+  function annotatedMessage(text,selections,annotations){
+    const quote=s=>s.split('\n').map(l=>'> '+l).join('\n');
+    const context='# Annotated context:\n\n'+annotations.map((a,i)=>`## Note ${i+1}\n\n${quote(a.text)}${a.comment===null?'':'\n\nComment:\n\n'+a.comment}`).join('\n\n');
+    return context+'\n\n'+(selections.length?quotedMessage(text,selections):'## Request:\n\n'+text);
+  }
+  function captureOpenAnnotations(){
+    ensureRoute();guardSource();
+    if(!at.annotationGroup||at.otherUnsupported)throw annotationFailure();
+    const entries=readAnnotationRows(at.annotationGroup),saved=capture();
+    const queueText=annotatedMessage(saved.text,saved.attachments.selections,entries);
+    if(queueText.length>2000000)throw Error('El mensaje con anotaciones supera el límite local de la cola.');
+    const result={...saved,queueText,queueDoc:null,attachments:{...saved.attachments,unsupported:false,annotationError:'',annotationEntries:entries}};
+    if(args.removeAnnotations===true){
+      if(args.rpcDeadline&&Date.now()>args.rpcDeadline)throw annotationFailure();
+      if(!annotationEqual(entries,args.annotationEntries)||queueText!==args.expectText||
+         !matchesFiles(args.expectedFiles||[],args.selectedTexts||[],true)||
+         (args.sourceText!==undefined&&saved.text!==args.sourceText)||
+         (args.sourceDoc&&JSON.stringify(saved.doc)!==JSON.stringify(args.sourceDoc)))throw Error('Las anotaciones o el borrador cambiaron antes de retirar el contexto. El mensaje guardado queda para revisión.');
+      // Only after the complete textual snapshot has been durably enqueued.
+      // Never click the per-row Edit/Delete buttons, Send, or any other dialog.
+      at.annotationGroup.remove.click();
+    }
+    return result;
+  }
+  async function withAnnotationPopover(remove=false){
+    ensureRoute();
+    const group=at.annotationGroup,initial=capture(),focus=document.activeElement;
+    if(!pathId||!group||at.otherUnsupported||modalBlocked()||group.pill.getAttribute('aria-expanded')!=='false'||form.hasAttribute('data-cq-reservation'))throw annotationFailure();
+    if(args.expectedRoute&&route!==args.expectedRoute||args.expectedLocalId!==undefined&&localId!==args.expectedLocalId||
+       args.sourceText!==undefined&&snapshot.text!==args.sourceText||args.sourceDoc&&JSON.stringify(initial.doc)!==JSON.stringify(args.sourceDoc)||
+       args.annotationCount!==undefined&&group.count!==args.annotationCount)throw Error('El borrador cambió antes de capturar las anotaciones.');
+    let interrupted=false,opened=false;
+    const interrupt=e=>{if(e.isTrusted)interrupted=true;};
+    for(const type of ['pointerdown','keydown','beforeinput','input'])document.addEventListener(type,interrupt,true);
+    const sameComposer=()=>{
+      if(location.origin+location.pathname!==route||!form.isConnected||!editor.isConnected)return false;
+      const anchor=CQPage({cmd:'uiAnchor'});return anchor.form===form&&anchor.editor===editor&&
+        (form.querySelector('[data-above-composer-conversation-id]')?.getAttribute('data-above-composer-conversation-id')||null)===localId;
+    };
+    const check=()=>{if(interrupted||!sameComposer()||args.rpcDeadline&&Date.now()>args.rpcDeadline)throw Error('La captura de anotaciones se interrumpió. El borrador se conserva.');};
+    const base={conversationId:args.conversationId||pathId||undefined,localId:args.localId||localId||undefined,guardText:initial.text,guardDoc:initial.doc,rpcDeadline:args.rpcDeadline};
+    let saved;
+    try{
+      check();group.pill.click();opened=true;
+      for(let i=0;i<30;i++){
+        check();
+        if(group.pill.isConnected&&annotationDialog(group))break;
+        await new Promise(r=>setTimeout(r,50));
+      }
+      check();if(!group.pill.isConnected||!annotationDialog(group))throw annotationFailure();
+      saved=CQPage({...args,...base,cmd:'readOpenAnnotations',removeAnnotations:remove});
+      if(!saved||saved.cqExpired)throw annotationFailure();
+      if(remove){
+        for(let i=0;i<24;i++){
+          check();const next=CQPage({cmd:'inspect'});
+          if(next.text!==initial.text)throw Error('El borrador cambió durante el guardado. El pendiente se conserva para revisión.');
+          if(next.attachments.annotationCount===0&&!next.attachments.annotationError&&!next.blocked){
+            // Return the existing clear operation, preserving its file, text
+            // and selection guards. The annotation text is already persisted.
+            return await CQPage({...args,...base,cmd:'clear',expectText:quotedMessage(initial.text,initial.attachments.selections),expectDoc:initial.attachments.selections.length?null:initial.doc,sourceText:initial.text,sourceDoc:initial.doc});
+          }
+          await new Promise(r=>setTimeout(r,50));
+        }
+        throw Error('ChatGPT no retiró las anotaciones. El mensaje guardado queda para revisión.');
+      }
+      check();if(!group.pill.isConnected)throw annotationFailure();
+      if(group.pill.getAttribute('aria-expanded')==='true')group.pill.click();
+      for(let i=0;i<20;i++){
+        check();if(group.pill.isConnected&&group.pill.getAttribute('aria-expanded')==='false'&&!modalBlocked())return saved;
+        await new Promise(r=>setTimeout(r,50));
+      }
+      throw annotationFailure();
+    }finally{
+      try{
+        // If a real user interacted, leave their UI alone. Otherwise close only
+        // the same pill that this operation opened (never a generic Escape).
+        if(opened&&!interrupted&&sameComposer()&&group.pill.isConnected&&group.pill.getAttribute('aria-expanded')==='true'&&annotationDialog(group))group.pill.click();
+        if(opened&&!interrupted&&sameComposer()&&!modalBlocked()&&focus===editor&&editor.isConnected)editor.focus({preventScroll:true});
+      }finally{for(const type of ['pointerdown','keydown','beforeinput','input'])document.removeEventListener(type,interrupt,true);}
+    }
   }
   function guardSource(){
     if(args.guardText!==undefined&&snapshot.text!==args.guardText)throw Error('El borrador cambió durante el guardado. Se conserva la edición actual.');
@@ -714,6 +841,9 @@ globalThis.CQPage = function CQPage(args) {
     case 'guardEnd':{const g=globalThis[GUARD];if(g?.token===args.token){stopGuard(g);delete globalThis[GUARD];return {ok:!g.conflict,reason:g.conflict};}return {ok:true};}
     case 'inspect':return snapshot;
     case 'capture':ensureRoute();return capture();
+    case 'captureAnnotated':return withAnnotationPopover();
+    case 'readOpenAnnotations':return captureOpenAnnotations();
+    case 'clearAnnotated':return withAnnotationPopover(true);
     case 'write':replace(args.snapshot);return capture();
     case 'clear':{
       ensureRoute();

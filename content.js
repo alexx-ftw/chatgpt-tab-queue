@@ -97,15 +97,15 @@
   pauseButton.title=pause.label;pauseButton.setAttribute('aria-label',pause.label);setIcon(pauseButton,pause.icon);pauseButton.disabled=false;
   clearButton.disabled=saving||!state.jobs.length;
   jobList.update(jobs,{paused});
-  const annotationWait=!paused&&jobs.some(j=>j.status==='queued')&&snap.attachments.annotationError;
+  const annotationWait=!saving&&!paused&&jobs.some(j=>j.status==='queued')&&snap.attachments.annotationError;
   const reason=String(annotationWait?'La cola espera: el borrador contiene anotaciones nativas y se conserva intacto.':c?.reason||'');V.text(noticeNode,reason.startsWith('Esperando al navegador:')?'Reconectando con el chat. Los mensajes siguen guardados.':reason);noticeNode.title=reason;noticeNode.hidden=!reason;
  }
- async function enqueue(){
+ async function enqueue(trigger){
   if(saving||state?.isHelper||document.querySelector('[data-cq-reservation]'))return;saving=true;
   const uploaded=[];let jobId=null;
   try{
-   await rpc('CAPTURE_BEGIN');
-   const snap=await rpc('CAPTURE'),t=target(snap);
+   await rpc('CAPTURE_BEGIN',trigger?.attachments?.annotationCaptureAvailable?{annotationConversationId:trigger.pathId}:{});
+   const snap=await rpc('CAPTURE',trigger?.attachments?.annotationCaptureAvailable?{annotationCapture:true,expectedRoute:trigger.route,expectedLocalId:trigger.localId,sourceText:trigger.text,annotationCount:trigger.attachments.annotationCount}:{}),t=target(snap);
    if(snap.oldUserscript)throw Error('Desactiva el userscript anterior y recarga ChatGPT antes de encolar.');
    const native=globalThis.CQSelectCapturedFiles(snap.attachments,nativeCaptured(t.id));
    const queueText=snap.queueText??snap.text,queueDoc=Object.hasOwn(snap,'queueDoc')?snap.queueDoc:snap.doc;
@@ -113,7 +113,7 @@
    // Snapshot first. Never prevent typing, Enter, paste, menus or native attachment selection.
    for(const file of native)uploaded.push(await storeFile(file));
    const answer=await rpc('ENQUEUE',{requestId:crypto.randomUUID(),target:t,text:queueText,doc:queueDoc,model:snap.model,options:snap.options||[],fileIds:uploaded.map(f=>f.id)});jobId=answer.id;
-   await rpc('CLEAR_COMPOSER',{jobId,sourceText:snap.text,sourceDoc:snap.doc,selectedTexts:snap.attachments.selections||[],nativeFiles:native.map(f=>({name:f.name,type:f.type,size:f.size}))});
+   await rpc('CLEAR_COMPOSER',{jobId,sourceText:snap.text,sourceDoc:snap.doc,selectedTexts:snap.attachments.selections||[],annotationEntries:snap.attachments.annotationEntries||[],nativeFiles:native.map(f=>({name:f.name,type:f.type,size:f.size}))});
    let empty=false;
    for(let n=0;n<20;n++){
     const fresh=inspect();if(target(fresh).id!==t.id)break;
@@ -169,10 +169,10 @@
   if(e.defaultPrevented||e.key!=='Tab'||e.shiftKey||e.ctrlKey||e.altKey||e.metaKey||e.isComposing||composing||state?.isHelper)return;
   const editor=e.target?.closest?.(EDITOR),anchor=globalThis.CQPage({cmd:'uiAnchor'});if(!editor||!anchor?.form||anchor.editor!==editor||editor.closest('[data-cq-reservation]')||nativeTabContext(editor))return;
   const snap=inspect();if(!snap.ready||(!clean(snap.text)&&!snap.attachments.count&&!snap.attachments.unsupported))return;
-  // Opaque native annotations cannot be safely detached. Keep keyboard
-  // navigation native and avoid even starting a capture or uploading files.
-  if(snap.attachments.annotationError){if(!e.repeat)notify(snap.attachments.annotationError);return;}
-  e.preventDefault();e.stopImmediatePropagation();capturedTab=true;if(!e.repeat)enqueue();
+  // Recognized annotation pills use a verified popover capture. Unknown
+  // contexts keep native keyboard navigation and never start a partial capture.
+  if(snap.attachments.annotationError&&!snap.attachments.annotationCaptureAvailable){if(!e.repeat)notify(snap.attachments.annotationError);return;}
+  e.preventDefault();e.stopImmediatePropagation();capturedTab=true;if(!e.repeat)enqueue(snap);
  },true);
  listen(document,'keyup',e=>{if(e.key==='Tab')capturedTab=false;},true);
  listen(window,'blur',()=>{capturedTab=false;});
