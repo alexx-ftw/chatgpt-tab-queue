@@ -97,7 +97,8 @@
   pauseButton.title=pause.label;pauseButton.setAttribute('aria-label',pause.label);setIcon(pauseButton,pause.icon);pauseButton.disabled=false;
   clearButton.disabled=saving||!state.jobs.length;
   jobList.update(jobs,{paused});
-  const reason=String(c?.reason||'');V.text(noticeNode,reason.startsWith('Esperando al navegador:')?'Reconectando con el chat. Los mensajes siguen guardados.':reason);noticeNode.title=reason;noticeNode.hidden=!reason;
+  const annotationWait=!paused&&jobs.some(j=>j.status==='queued')&&snap.attachments.annotationError;
+  const reason=String(annotationWait?'La cola espera: el borrador contiene anotaciones nativas y se conserva intacto.':c?.reason||'');V.text(noticeNode,reason.startsWith('Esperando al navegador:')?'Reconectando con el chat. Los mensajes siguen guardados.':reason);noticeNode.title=reason;noticeNode.hidden=!reason;
  }
  async function enqueue(){
   if(saving||state?.isHelper||document.querySelector('[data-cq-reservation]'))return;saving=true;
@@ -168,6 +169,9 @@
   if(e.defaultPrevented||e.key!=='Tab'||e.shiftKey||e.ctrlKey||e.altKey||e.metaKey||e.isComposing||composing||state?.isHelper)return;
   const editor=e.target?.closest?.(EDITOR),anchor=globalThis.CQPage({cmd:'uiAnchor'});if(!editor||!anchor?.form||anchor.editor!==editor||editor.closest('[data-cq-reservation]')||nativeTabContext(editor))return;
   const snap=inspect();if(!snap.ready||(!clean(snap.text)&&!snap.attachments.count&&!snap.attachments.unsupported))return;
+  // Opaque native annotations cannot be safely detached. Keep keyboard
+  // navigation native and avoid even starting a capture or uploading files.
+  if(snap.attachments.annotationError){if(!e.repeat)notify(snap.attachments.annotationError);return;}
   e.preventDefault();e.stopImmediatePropagation();capturedTab=true;if(!e.repeat)enqueue();
  },true);
  listen(document,'keyup',e=>{if(e.key==='Tab')capturedTab=false;},true);

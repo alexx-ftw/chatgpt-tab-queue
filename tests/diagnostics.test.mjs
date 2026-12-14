@@ -28,3 +28,8 @@ test('confirmation diagnostics explain late receipts without revealing text, ide
  const r=await collect(s,io,'0.6.7');const p=r.conversations[0].surface.page.confirmation;
  assert.equal(p?.baselineFound,true);assert.equal(p?.candidateMatches,true);assert.equal(p?.latestMatches,false);assert.equal(p?.confirmed,true);assert.equal(p?.loadedUserMessages,3);assert.equal(calls[0].receiptAfter,'PRIVATE OLD ID');assert.doesNotMatch(JSON.stringify(r),/PRIVATE/);
 });
+test('native annotation diagnostics expose only a bounded count and blocked category',async()=>{
+ const collect=await load(),s=newState();s.helpers[A]={tabId:4};s.conversations[A]={id:A};
+ const io={listTabs:async()=>[],getTab:async()=>({status:'complete'}),page:async()=>({ready:true,state:'idle',pathId:A,attachments:{count:1,annotationCount:2,annotationError:'PRIVATE COMMENT',items:[{kind:'annotation',text:'PRIVATE QUOTE'}]}})};
+ const r=await collect(s,io,'0.7.3');assert.deepEqual(r.conversations[0].surface.page.nativeAnnotations,{blocked:true,count:2});assert.doesNotMatch(JSON.stringify(r),/PRIVATE/);
+});
