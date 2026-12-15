@@ -62,13 +62,13 @@ test('a genuinely new chat with no baseline can confirm its first message',()=>{
  assert.equal(M.confirmedReceipt(j,snap)?.id,'first');
 });
 
-test('new quote transport stays readable without the special native selection envelope',()=>{
+test('queued selection uses the ChatGPT selection card format',()=>{
  const card='<span><span class="whitespace-pre-wrap">Quoted words</span><button aria-label="Selection 1"></button><button aria-label="Remove selected text 1"></button></span>';
  const x=dom(`<html><body><form data-chatgpt-composer><div data-composer-attachments>${card}</div><div data-composer-markdown contenteditable="true" role="textbox"><p>Follow-up</p></div><button aria-label="Send"></button></form></body></html>`);
  const captured=x.page({cmd:'capture'});
  assert.deepEqual(Array.from(captured.attachments.selections),['Quoted words']);
- assert.equal(captured.queueText,'# Quoted context:\n\n## Excerpt 1\n\n> Quoted words\n\n## Request:\n\nFollow-up');
- const rendered='<div class="markdown"><h1>Quoted context:</h1><h2>Excerpt 1</h2><blockquote><p>Quoted words</p></blockquote><h2>Request:</h2><p>Follow-up</p></div>';
+ assert.equal(captured.queueText,'# Selected text:\n\n## Selection 1\n\n> Quoted words\n\n## My request:\n\nFollow-up');
+ const rendered='<div class="markdown"><h1>Selected text:</h1><h2>Selection 1</h2><blockquote><p>Quoted words</p></blockquote><h2>My request:</h2><p>Follow-up</p></div>';
  assert.equal(M.receiptMatches(pending(captured.queueText).j,page(bubble('after',rendered)).page().lastUser),true);
 });
 test('a collapsed selection counter and matching request alone cannot prove the whole legacy message',()=>{

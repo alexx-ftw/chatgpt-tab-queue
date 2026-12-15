@@ -42,6 +42,10 @@ v0.5.1 database/client modules. It is a data-transfer tool, not an updater.
 Transfer files contain private data: never upload them to this repository.
 The transfer screen currently caps total attachment data at 256 MiB.
 
+## v0.7.5 · Tarjetas de selección
+
+Tab vuelve a usar el formato de selección que ChatGPT puede mostrar como una tarjeta separada de la petición. Se mantienen los mensajes anteriores y los pendientes. Si la tarjeta oculta la cita y la cola queda en pausa, comprueba el envío completo antes de pulsar «Ya está enviado».
+
 ## v0.7.4: cola de anotaciones nativas
 
 - Tab en el editor de una conversación existente abre temporalmente la tarjeta de anotaciones, captura las filas numeradas y vuelve a cerrar el desplegable. Las citas se transportan como Markdown ordinario bajo `Annotated context`, manteniendo su orden, los saltos de línea y los duplicados. Los campos de comentario de texto plano explícitamente reconocibles se incluyen por separado. También se conserva la solicitud escrita, las selecciones ordinarias y los archivos originales.

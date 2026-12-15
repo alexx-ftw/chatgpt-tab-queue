@@ -32,7 +32,7 @@ test('expanded annotation list preserves the exact multiline text, order, and du
 });
 test('explicit plain comment field, ordinary selection, file and request remain separate',()=>{
  const x=opened([{text:'Selected excerpt',comment:'My comment\nSecond line'}],{cards:file('report.pdf')+selection,text:'My request'});const r=x.page({cmd:'readOpenAnnotations'});
- assert.equal(r.queueText,'# Annotated context:\n\n## Note 1\n\n> Selected excerpt\n\nComment:\n\nMy comment\nSecond line\n\n# Quoted context:\n\n## Excerpt 1\n\n> Selected quote\n\n## Request:\n\nMy request');
+ assert.equal(r.queueText,'# Annotated context:\n\n## Note 1\n\n> Selected excerpt\n\nComment:\n\nMy comment\nSecond line\n\n# Selected text:\n\n## Selection 1\n\n> Selected quote\n\n## My request:\n\nMy request');
  const pdf={name:'report.pdf',type:'application/pdf'};assert.equal(selectCapturedFiles(r.attachments,[pdf])[0],pdf);
 });
 for(const [name,opts] of [
