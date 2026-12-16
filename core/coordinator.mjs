@@ -198,7 +198,7 @@ export function createCoordinator({store,io}) {
         expectText:backup.text,expectDoc:backup.doc,beforeUser:j.attempt.beforeUser,expectedFiles:[],model:s.settings.preserveModel?j.model:null,options:j.options||[]});
       if(!r||typeof r.clicked!=='boolean')throw Error('El navegador no confirmó el resultado del envío.');
       if(r.restored)await forgetBackup(j);
-      if(!r.clicked){await mutateAttempt(j.id,x=>{x.status=r.restored?'queued':'error';x.reason=r.reason||'';if(r.restored)x.attempt=null;else{x.reason='Revisa el borrador conservado en Todas las colas.';}});}
+      if(!r.clicked){await mutateAttempt(j.id,x=>{x.status=r.restored?'queued':'error';x.reason=r.reason||'';if(r.restored)x.attempt=null;else{x.reason=[r.reason,'Revisa el borrador conservado en Todas las colas.'].filter(Boolean).join(' ');}});}
       else if(!r.restored){await note(j.conversationId,'El mensaje se ha enviado; hay una copia del borrador para recuperar en Todas las colas.');}
     }catch(e){await fail(j.id,'Envío incierto; no se repetirá automáticamente. El borrador queda guardado. '+e.message,true);}
   }
