@@ -42,6 +42,10 @@ v0.5.1 database/client modules. It is a data-transfer tool, not an updater.
 Transfer files contain private data: never upload them to this repository.
 The transfer screen currently caps total attachment data at 256 MiB.
 
+## v0.7.6 · Selecciones sin botón de apertura
+
+Tab reconoce también las tarjetas con etiqueta estática «Selection» o «Selección». Las vistas previas ambiguas siguen conservando el borrador.
+
 ## v0.7.5 · Tarjetas de selección
 
 Tab vuelve a usar el formato de selección que ChatGPT puede mostrar como una tarjeta separada de la petición. Se mantienen los mensajes anteriores y los pendientes. Si la tarjeta oculta la cita y la cola queda en pausa, comprueba el envío completo antes de pulsar «Ya está enviado».
