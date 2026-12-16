@@ -96,6 +96,21 @@ async function selected(s,texts,request='Compare these options'){
  await draft(s,esc(request));await s.page.evaluate(ss=>ss.forEach(t=>window.addSelected(t)),texts);await s.editor.focus();
 }
 try{
+ await run('native suggestion accepts first Tab and queues only the accepted draft on second Tab',async s=>{
+  await s.editor.evaluate(el=>{
+   el.innerHTML='<p data-empty-paragraph="true"><span class="select-none ProseMirror-widget" data-cumberbatch="" inert aria-hidden="true" contenteditable="false"><span class="cumberbatch-content"><p><span>Suggested prompt</span></p></span><span contenteditable="false">Press Tab to accept</span></span><img class="ProseMirror-separator" alt=""><br class="ProseMirror-trailingBreak"></p>';
+   el.addEventListener('keydown',e=>{
+    if(e.key!=='Tab'||e.defaultPrevented)return;
+    e.preventDefault();
+    el.innerHTML='<p>Suggested prompt</p>';
+    el.dispatchEvent(new Event('input',{bubbles:true}));
+   },{once:true});
+  });
+  await s.editor.press('Tab');
+  assert.equal(await s.editor.textContent(),'Suggested prompt');
+  assert.equal(await s.iso('__calls.includes("CAPTURE")'),false);
+  await tab(s,'Suggested prompt');
+ });
  await run('static selection with caption and no opener queues multiline text',async s=>{
   const text='First\n\nLast';
   await selected(s,[text],'Continue');
