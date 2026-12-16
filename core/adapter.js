@@ -80,6 +80,19 @@ globalThis.CQPage = function CQPage(args) {
   }
   // A favicon or a literal web-link node is not a file/reference. Keep this
   // recognition local to the composer and fail closed on opaque native context.
+  // ProseMirror may immediately restore a suggestion after a successful clear.
+  // Ignore only a noneditable decoration in an otherwise empty paragraph.
+  function placeholderSuggestion(){
+    if(!editor||editor.childNodes.length!==1)return null;
+    const p=editor.firstElementChild;
+    if(!p?.matches('p[data-empty-paragraph="true"]'))return null;
+    const widget=p.firstElementChild;
+    if(!widget?.matches('.ProseMirror-widget[data-cumberbatch][inert][aria-hidden="true"][contenteditable="false"]')||
+       !widget.firstElementChild?.matches('.cumberbatch-content')||
+       widget.querySelector('button,a,input,textarea,img,[data-mention],[contenteditable="true"]'))return null;
+    return [...p.childNodes].every(n=>n===widget||n.matches?.('img.ProseMirror-separator,br.ProseMirror-trailingBreak'))?widget:null;
+  }
+  let suggestionWidget=placeholderSuggestion();
   const INLINE_CONTEXT='[contenteditable="false"],[data-mention],[data-type="mention"]';
   let inlineContextCache=null;
   function webURL(value){
@@ -131,6 +144,7 @@ globalThis.CQPage = function CQPage(args) {
     const links=new Map();let unsupported=false;
     const nodes=editor?[...editor.querySelectorAll(INLINE_CONTEXT)]:[];
     for(const node of nodes){
+      if(suggestionWidget?.contains(node))continue;
       if([...links.keys()].some(root=>root.contains(node)))continue;
       let opaque=false;
       for(let p=node;p&&p!==editor;p=p.parentElement)if(opaqueReference(p)){opaque=true;break;}
@@ -169,6 +183,7 @@ globalThis.CQPage = function CQPage(args) {
   }
   function textOf(e){
     if(!e)return '';
+    if(e===editor&&suggestionWidget&&!pmView())return '';
     if(e.tagName==='TEXTAREA')return e.value;
     const links=e===editor?inlineContexts().links:new Map();
     const preserveLists=e===editor&&!!e.querySelector('ol,ul');
@@ -661,6 +676,7 @@ globalThis.CQPage = function CQPage(args) {
         }
       }
     }
+    suggestionWidget=placeholderSuggestion();
     inlineContextCache=null; // Recheck node views after the edit.
     if(clean(textOf(editor))!==clean(snapshot.text))throw Error('El editor no aceptó el texto completo.');
     return true;
