@@ -160,6 +160,8 @@
  }
  chrome.runtime.onMessage.addListener(onRuntimeMessage);
  function nativeTabContext(editor){
+  // Let ChatGPT accept its inline suggestion before Tab queues the resulting draft.
+  if(editor.querySelector('.ProseMirror-widget[data-cumberbatch][contenteditable="false"] .cumberbatch-content'))return true;
   const node=window.getSelection?.()?.anchorNode,parent=node?.nodeType===1?node:node?.parentElement;
   if(parent?.closest('td,th,pre,[role="gridcell"]'))return true;
   return globalThis.CQPage({cmd:'uiAnchor'}).tabBlocked;
