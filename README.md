@@ -42,6 +42,10 @@ v0.5.1 database/client modules. It is a data-transfer tool, not an updater.
 Transfer files contain private data: never upload them to this repository.
 The transfer screen currently caps total attachment data at 256 MiB.
 
+## v0.7.8 · Segundo Tab en sugerencias
+
+Si el primer Tab deja la sugerencia provisional en un editor vacío, el segundo convierte la misma sugerencia de un párrafo en borrador y comprueba el texto antes de encolarlo. Una sugerencia distinta necesita una nueva aceptación.
+
 ## v0.7.7 · Sugerencias con Tab
 
 Cuando ChatGPT muestra una sugerencia en el editor, el primer Tab permite aceptarla. Puedes editarla antes de pulsar Tab de nuevo para encolar el borrador.

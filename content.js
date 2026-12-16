@@ -100,12 +100,13 @@
   const annotationWait=!saving&&!paused&&jobs.some(j=>j.status==='queued')&&snap.attachments.annotationError;
   const reason=String(annotationWait?'La cola espera: el borrador contiene anotaciones nativas y se conserva intacto.':c?.reason||'');V.text(noticeNode,reason.startsWith('Esperando al navegador:')?'Reconectando con el chat. Los mensajes siguen guardados.':reason);noticeNode.title=reason;noticeNode.hidden=!reason;
  }
- async function enqueue(trigger){
+ async function enqueue(trigger,expected){
   if(saving||state?.isHelper||document.querySelector('[data-cq-reservation]'))return;saving=true;
   const uploaded=[];let jobId=null;
   try{
    await rpc('CAPTURE_BEGIN',trigger?.attachments?.annotationCaptureAvailable?{annotationConversationId:trigger.pathId}:{});
    const snap=await rpc('CAPTURE',trigger?.attachments?.annotationCaptureAvailable?{annotationCapture:true,expectedRoute:trigger.route,expectedLocalId:trigger.localId,sourceText:trigger.text,annotationCount:trigger.attachments.annotationCount}:{}),t=target(snap);
+   if(expected&&(t.id!==expected.id||snap.text!==expected.text||snap.attachments.count))throw Error('El borrador cambió. No se encoló la sugerencia.');
    if(snap.oldUserscript)throw Error('Desactiva el userscript anterior y recarga ChatGPT antes de encolar.');
    const native=globalThis.CQSelectCapturedFiles(snap.attachments,nativeCaptured(t.id));
    const queueText=snap.queueText??snap.text,queueDoc=Object.hasOwn(snap,'queueDoc')?snap.queueDoc:snap.doc;
@@ -159,9 +160,20 @@
   if(m.type==='CANCEL_UPLOAD'){const task=uploads.get(m.token);if(task)task.cancelled=true;respond({ok:true});}
  }
  chrome.runtime.onMessage.addListener(onRuntimeMessage);
+ // Some builds remove only the Tab hint, leaving the provisional widget.
+ // Remember the first press, never the hint or a different draft.
+ let pendingSuggestion=null;
+ function suggestionText(editor,content){
+  const widget=content.parentElement,p=widget.parentElement;
+  if(!p?.matches('p[data-empty-paragraph="true"]')||p.parentElement!==editor||
+     editor.childNodes.length!==1||editor.querySelectorAll('.cumberbatch-content').length!==1||
+     !widget.matches('[inert][aria-hidden="true"]')||
+     [...p.childNodes].some(n=>n!==widget&&!n.matches?.('img.ProseMirror-separator,br.ProseMirror-trailingBreak')))return '';
+  const row=content.firstElementChild;
+  if(content.childNodes.length!==1||!row?.matches('p')||[...row.querySelectorAll('*')].some(n=>!n.matches('span')))return '';
+  return clean(row.textContent);
+ }
  function nativeTabContext(editor){
-  // Let ChatGPT accept its inline suggestion before Tab queues the resulting draft.
-  if(editor.querySelector('.ProseMirror-widget[data-cumberbatch][contenteditable="false"] .cumberbatch-content'))return true;
   const node=window.getSelection?.()?.anchorNode,parent=node?.nodeType===1?node:node?.parentElement;
   if(parent?.closest('td,th,pre,[role="gridcell"]'))return true;
   return globalThis.CQPage({cmd:'uiAnchor'}).tabBlocked;
@@ -170,6 +182,30 @@
   if(e.key==='Tab'&&capturedTab&&e.repeat){e.preventDefault();e.stopImmediatePropagation();return;}
   if(e.defaultPrevented||e.key!=='Tab'||e.shiftKey||e.ctrlKey||e.altKey||e.metaKey||e.isComposing||composing||state?.isHelper)return;
   const editor=e.target?.closest?.(EDITOR),anchor=globalThis.CQPage({cmd:'uiAnchor'});if(!editor||!anchor?.form||anchor.editor!==editor||editor.closest('[data-cq-reservation]')||nativeTabContext(editor))return;
+  const suggestion=editor.querySelector('.ProseMirror-widget[data-cumberbatch][contenteditable="false"] > .cumberbatch-content');
+  const previous=pendingSuggestion;
+  if(!e.repeat)pendingSuggestion=null;
+  if(suggestion){
+   if(e.repeat||saving||!e.isTrusted||document.querySelector('[data-cq-reservation]'))return;
+   const text=suggestionText(editor,suggestion),before=inspect(),id=target(before).id;
+   if(!text||!before.ready||before.attachments.count||before.oldUserscript)return;
+   if(previous?.editor!==editor||previous.text!==text||previous.id!==id){
+    pendingSuggestion={editor,text,id};
+    return;
+   }
+   e.preventDefault();e.stopImmediatePropagation();capturedTab=true;
+   // Insert at a collapsed caret. Never select or replace the existing draft.
+   window.getSelection().collapse(suggestion.parentElement.parentElement,0);
+   document.execCommand('insertText',false,text);
+   setTimeout(()=>{
+    const fresh=inspect();
+    if(editor.isConnected&&CQPage({cmd:'uiAnchor'}).editor===editor&&fresh.ready&&
+       target(fresh).id===id&&fresh.text===text&&!fresh.attachments.count&&!fresh.attachments.unsupported&&!saving)
+     enqueue(fresh,{id,text});
+    else notify('No se pudo confirmar la sugerencia. Revisa el borrador antes de encolar.');
+   },50);
+   return;
+  }
   const snap=inspect();if(!snap.ready||(!clean(snap.text)&&!snap.attachments.count&&!snap.attachments.unsupported))return;
   // Recognized annotation pills use a verified popover capture. Unknown
   // contexts keep native keyboard navigation and never start a partial capture.
@@ -177,7 +213,8 @@
   e.preventDefault();e.stopImmediatePropagation();capturedTab=true;if(!e.repeat)enqueue(snap);
  },true);
  listen(document,'keyup',e=>{if(e.key==='Tab')capturedTab=false;},true);
- listen(window,'blur',()=>{capturedTab=false;});
+ listen(window,'blur',()=>{capturedTab=false;pendingSuggestion=null;});
+ listen(document,'input',e=>{if(pendingSuggestion?.editor===e.target)pendingSuggestion=null;},true);
  listen(document,'compositionstart',()=>{composing=true;},true);
  listen(document,'compositionend',()=>{composing=false;},true);
  function captureFiles(e){

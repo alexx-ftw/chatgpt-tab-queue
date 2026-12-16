@@ -98,7 +98,7 @@ async function selected(s,texts,request='Compare these options'){
 try{
  await run('native suggestion accepts first Tab and queues only the accepted draft on second Tab',async s=>{
   await s.editor.evaluate(el=>{
-   el.innerHTML='<p data-empty-paragraph="true"><span class="select-none ProseMirror-widget" data-cumberbatch="" inert aria-hidden="true" contenteditable="false"><span class="cumberbatch-content"><p><span>Suggested prompt</span></p></span><span contenteditable="false">Press Tab to accept</span></span><img class="ProseMirror-separator" alt=""><br class="ProseMirror-trailingBreak"></p>';
+   el.innerHTML='<p data-empty-paragraph="true"></p>';el.firstChild.innerHTML='<span class="select-none ProseMirror-widget" data-cumberbatch="" inert aria-hidden="true" contenteditable="false"><span class="cumberbatch-content"><p><span>Suggested prompt</span></p></span><span contenteditable="false">Press Tab to accept</span></span><img class="ProseMirror-separator" alt=""><br class="ProseMirror-trailingBreak">';
    el.addEventListener('keydown',e=>{
     if(e.key!=='Tab'||e.defaultPrevented)return;
     e.preventDefault();
@@ -110,6 +110,27 @@ try{
   assert.equal(await s.editor.textContent(),'Suggested prompt');
   assert.equal(await s.iso('__calls.includes("CAPTURE")'),false);
   await tab(s,'Suggested prompt');
+ });
+ for(const changed of [false,true])await run('persistent suggestion '+(changed?'requires fresh acceptance after replacement':'queues once on second Tab'),async s=>{
+  await s.editor.evaluate(el=>{
+   el.innerHTML='<p data-empty-paragraph="true"></p>';el.firstChild.innerHTML='<span class="ProseMirror-widget" data-cumberbatch="" inert aria-hidden="true" contenteditable="false"><span class="cumberbatch-content"><p><span>Suggested prompt</span></p></span><span contenteditable="false">Press Tab to accept</span></span><img class="ProseMirror-separator" alt=""><br class="ProseMirror-trailingBreak">';
+   el.addEventListener('keydown',e=>{
+    if(e.key!=='Tab')return;
+    e.preventDefault();
+    el.querySelector('.cumberbatch-content + span')?.remove();
+   });
+   el.addEventListener('input',()=>{
+    el.querySelector('[data-cumberbatch]')?.remove();
+    el.querySelector('img')?.remove();
+   },{once:true});
+  });
+  await s.editor.press('Tab');
+  if(changed){
+   await s.editor.locator('.cumberbatch-content p span').evaluate(n=>n.textContent='Replacement');
+   await s.editor.press('Tab');
+  }
+  assert.equal(await s.iso('__calls.includes("CAPTURE")'),false);
+  await tab(s,changed?'Replacement':'Suggested prompt');
  });
  await run('static selection with caption and no opener queues multiline text',async s=>{
   const text='First\n\nLast';
