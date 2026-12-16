@@ -150,6 +150,27 @@ try{
   await s.editor.evaluate(el=>el.firstChild.prepend('Real draft'));
   assert.equal(await s.iso('CQPage({cmd:"inspect"}).attachments.unsupported'),true);
  });
+ for(const changed of [false,true])await run('resumed send with delayed suggestion removal '+(changed?'preserves an edit':'clicks once'),async s=>{
+  await s.editor.evaluate(el=>{
+   el.innerHTML='<p data-empty-paragraph="true"></p>';
+   el.firstChild.innerHTML='<span class="ProseMirror-widget" data-cumberbatch="" inert aria-hidden="true" contenteditable="false"><span class="cumberbatch-content"><p><span>Provisional suggestion</span></p></span></span><img class="ProseMirror-separator" alt=""><br class="ProseMirror-trailingBreak">';
+  });
+  await s.page.evaluate('finish()');
+  await s.editor.focus();
+  await s.editor.evaluate((el,changed)=>{
+   const widget=el.querySelector('[data-cumberbatch]').cloneNode(true);
+   el.addEventListener('input',()=>{
+    el.append(widget);
+    setTimeout(()=>{widget.remove();if(changed)el.textContent='Edited draft';},40);
+   },{once:true});
+  },changed);
+  const r=await s.iso('CQPage({cmd:"localSend",text:"Queued prompt",token:"resume",expectText:"",beforeUser:null,options:[]})');
+  await s.page.waitForTimeout(100);
+  assert.equal(r.clicked,!changed,JSON.stringify(r));
+  assert.deepEqual(await s.page.evaluate('sent'),changed?[]:['Queued prompt']);
+  if(changed)assert.equal(await s.editor.textContent(),'Edited draft');
+  else assert.equal(r.restored,true);
+ });
  await run('static selection with caption and no opener queues multiline text',async s=>{
   const text='First\n\nLast';
   await selected(s,[text],'Continue');

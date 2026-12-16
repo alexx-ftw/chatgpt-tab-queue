@@ -633,7 +633,7 @@ globalThis.CQPage = function CQPage(args) {
     if(args.guardText!==undefined&&snapshot.text!==args.guardText)throw Error('El borrador cambió durante el guardado. Se conserva la edición actual.');
     if(args.guardDoc&&JSON.stringify(capture().doc)!==JSON.stringify(args.guardDoc))throw Error('El documento del editor cambió durante el guardado.');
   }
-  function replace(snapshot){
+  function replace(snapshot,deferVerification=false){
     ensureRoute();
     if((args.expectDoc&&JSON.stringify(capture().doc)!==JSON.stringify(args.expectDoc))||(args.expectText!==undefined&&clean(textOf(editor))!==clean(args.expectText)))throw Error('El borrador cambió. No se ha sobrescrito.');
     if(clean(textOf(editor))===clean(snapshot.text)&&!snapshot.doc)return true;
@@ -678,7 +678,7 @@ globalThis.CQPage = function CQPage(args) {
     }
     suggestionWidget=placeholderSuggestion();
     inlineContextCache=null; // Recheck node views after the edit.
-    if(clean(textOf(editor))!==clean(snapshot.text))throw Error('El editor no aceptó el texto completo.');
+    if(!deferVerification&&clean(textOf(editor))!==clean(snapshot.text))throw Error('El editor no aceptó el texto completo.');
     return true;
   }
   // Runs only in explicitly protected user tabs. No privileged messaging is exposed to the page.
@@ -806,12 +806,24 @@ globalThis.CQPage = function CQPage(args) {
     const begin=beginLocal('text');if(!begin.ok)return unchanged(begin.reason);
     const g=globalThis[LOCAL];let clicked=false,attempted=false,restored=false,reason='';
     try{
-      replace({text:args.text,doc:args.doc||null});
+      // ProseMirror can keep the old placeholder during the input event.
+      // Only localSend has a guarded verification loop before clicking.
+      const hadSuggestion=!!suggestionWidget&&!snapshot.text&&!at.count;
+      replace({text:args.text,doc:args.doc||null},hadSuggestion);
       // ProseMirror/React may need a render after an initially empty composer.
       for(let i=0;i<25;i++){
         if((args.rpcDeadline&&Date.now()>args.rpcDeadline)||g.interrupted||globalThis[LOCAL]!==g||!localStillHere(g))break;
         const current=CQPage({cmd:'inspect'});
-        if(current.text!==args.text&&clean(current.text)!==clean(args.text))break;
+        if(hadSuggestion&&editor.querySelector('[data-cumberbatch]')){
+          reason='La sugerencia sigue visible en el editor.';
+          await new Promise(resolve=>setTimeout(resolve,25));
+          continue;
+        }
+        if(current.text!==args.text&&clean(current.text)!==clean(args.text)){
+          reason='El texto del editor cambió antes del envío.';
+          break;
+        }
+        reason='';
         if(current.state==='idle'&&current.sendEnabled&&!current.blocked){
           attempted=true;
           const r=CQPage({cmd:'send',conversationId:current.pathId||undefined,token:g.token,text:args.text,expectedFiles:[],beforeUser:g.beforeUser,rpcDeadline:args.rpcDeadline});
