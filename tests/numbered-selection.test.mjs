@@ -60,3 +60,17 @@ test('changing a list ordinal invalidates the saved capture before cleanup',()=>
  x.document.querySelector('ol').setAttribute('start','8');
  assert.throws(()=>x.page({cmd:'clear',expectText:s.queueText,sourceText:s.text,expectedFiles:[],selectedTexts:s.attachments.selections}));assert.equal(removed,0);assert.equal(x.document.querySelector('ol').getAttribute('start'),'8');
 });
+
+const staticCard='<span class="group/composer-attachment"><span class="composer-attachment-surface"><span><span class="line-clamp-4 whitespace-pre-wrap">Passage</span></span><span><svg aria-hidden="true"></svg><span class="truncate">Selection</span></span><span aria-hidden="true"></span></span><button aria-label="Remove selected text 1"></button></span>';
+for(const name of ['Selection','Selección'])test('read static selection caption '+name,()=>{
+ const s=setup(staticCard.replace('Selection',name)).page({cmd:'capture'});
+ assert.equal(s.queueText,quote(['Passage'],'My request'));
+});
+for(const [reason,html] of [
+ ['wrong caption',staticCard.replace('Selection','File')],
+ ['unrelated button',staticCard.replace('<svg','<button aria-label="Selection 9"></button><svg')],
+ ['duplicate preview',staticCard.replace('Passage','Passage<span class="whitespace-pre-wrap">Other</span>')],
+ ['hidden label',staticCard.replace('class="truncate"','class="truncate" hidden=""')]
+])test('reject ambiguous static selection: '+reason,()=>{
+ assert.equal(setup(html).page({cmd:'capture'}).attachments.unsupported,true);
+});

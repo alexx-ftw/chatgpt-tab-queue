@@ -194,6 +194,17 @@ globalThis.CQPage = function CQPage(args) {
     return walk(e);
   }
   const REMOVE_SELECTION=/^(?:remove selected text|(?:quitar|eliminar|retirar) (?:el )?texto seleccionado)\s+[1-9]\d*$/i;
+  // Static cards have no opener. Require the caption in a separate row
+  // on the same surface, with only the native remove button beside it.
+  function staticSelection(card,remove,preview){
+    const [surface,button]=card.children;
+    if(card.children.length!==2||button!==remove||!surface.matches('.composer-attachment-surface')||
+       card.querySelectorAll('button,[role="button"],a').length!==1)return false;
+    const [body,footer]=surface.children;
+    if(!footer||preview.parentElement!==body)return false;
+    const captions=footer.querySelectorAll('.truncate');
+    return captions.length===1&&visible(captions[0])&&/^(selection|selección|texto seleccionado)$/i.test(words(captions[0].textContent));
+  }
   function selectionFrom(remove,areas){
     // Only the positively identified native Selection card is a text quotation.
     // Do not treat a file, Library item, connector reference or generic preview as one.
@@ -209,7 +220,7 @@ globalThis.CQPage = function CQPage(args) {
         return !!match&&(!match[2]||match[2]===removeIndex);
       });
       const opener=openers.length===1;
-      if(!previews.length||!opener)continue;
+      if(!previews.length||(!opener&&!staticSelection(card,remove,previews[0])))continue;
       if(previews.length!==1)return null;
       const preview=previews[0],nodes=[card,...card.querySelectorAll('*')];
       if(!visible(preview)||nodes.some(opaqueReference)||card.querySelector('img,video,audio,canvas,iframe,object,embed,input,textarea'))return null;

@@ -96,6 +96,16 @@ async function selected(s,texts,request='Compare these options'){
  await draft(s,esc(request));await s.page.evaluate(ss=>ss.forEach(t=>window.addSelected(t)),texts);await s.editor.focus();
 }
 try{
+ await run('static selection with caption and no opener queues multiline text',async s=>{
+  const text='First\n\nLast';
+  await selected(s,[text],'Continue');
+  await s.page.evaluate(()=>{
+   const surface=document.querySelector('.composer-attachment-surface');
+   surface.innerHTML='<span><span class="line-clamp-4 whitespace-pre-wrap">First\n\nLast</span></span><span><svg aria-hidden="true"></svg><span class="truncate">Selection</span></span><span aria-hidden="true"></span>';
+  });
+  await tab(s,quote([text],'Continue'));
+  assert.equal(await s.page.locator('[aria-label^="Remove selected text"]').count(),0);
+ });
  await run('Tab with native selected text stores an explicit quote, not a File',async s=>{
   await selected(s,['Example combination']);const j=await tab(s,quote(['Example combination'],'Compare these options'));
   assert.equal(j.files.length,0);assert.equal(j.doc,null);assert.equal(await s.iso('__calls.includes("FILE_BEGIN")'),false);
