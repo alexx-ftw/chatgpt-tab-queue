@@ -132,6 +132,24 @@ try{
   assert.equal(await s.iso('__calls.includes("CAPTURE")'),false);
   await tab(s,changed?'Replacement':'Suggested prompt');
  });
+ await run('suggestion restored after clear does not hold a saved job',async s=>{
+  await draft(s,'Accepted prompt');
+  await s.editor.evaluate(el=>{
+   el.addEventListener('input',()=>{
+    if(el.textContent)return;
+    el.innerHTML='<p data-empty-paragraph="true"></p>';
+    el.firstChild.innerHTML='<span class="ProseMirror-widget" data-cumberbatch="" inert aria-hidden="true" contenteditable="false"><span class="cumberbatch-content"><p><span>Next suggestion</span></p></span><span contenteditable="false">Press Tab to accept</span></span><img class="ProseMirror-separator" alt=""><br class="ProseMirror-trailingBreak">';
+   },{once:true});
+  });
+  await s.editor.press('Tab');
+  await s.page.waitForTimeout(750);
+  assert.deepEqual(await s.iso('__state.jobs.map(j=>[j.text,j.status])'),[['Accepted prompt','queued']]);
+  assert.equal(await s.iso('CQPage({cmd:"inspect"}).text'),'');
+  assert.equal(await s.iso('CQPage({cmd:"inspect"}).attachments.unsupported'),false);
+  assert.equal(await s.editor.locator('.cumberbatch-content').textContent(),'Next suggestion');
+  await s.editor.evaluate(el=>el.firstChild.prepend('Real draft'));
+  assert.equal(await s.iso('CQPage({cmd:"inspect"}).attachments.unsupported'),true);
+ });
  await run('static selection with caption and no opener queues multiline text',async s=>{
   const text='First\n\nLast';
   await selected(s,[text],'Continue');

@@ -42,6 +42,10 @@ v0.5.1 database/client modules. It is a data-transfer tool, not an updater.
 Transfer files contain private data: never upload them to this repository.
 The transfer screen currently caps total attachment data at 256 MiB.
 
+## v0.7.9 · Sugerencias tras encolar
+
+Si ChatGPT vuelve a mostrar una sugerencia al vaciar el editor, la cola reconoce que el borrador está vacío. El texto provisional queda fuera del mensaje. Los pendientes ya retenidos requieren revisión.
+
 ## v0.7.8 · Segundo Tab en sugerencias
 
 Si el primer Tab deja la sugerencia provisional en un editor vacío, el segundo convierte la misma sugerencia de un párrafo en borrador y comprueba el texto antes de encolarlo. Una sugerencia distinta necesita una nueva aceptación.
