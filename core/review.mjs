@@ -32,7 +32,7 @@ export function reviewAction(s,p,now){
 }
 const fingerprint=(s,ids)=>JSON.stringify([
  ids.map(id=>[id,s.conversations[id]?.lastDelivery?.jobId,s.conversations[id]?.waiting?.receiptId,s.conversations[id]?.interrupted]),
- s.jobs.filter(j=>ids.includes(j.conversationId))
+ s.jobs.filter(j=>ids.includes(j.conversationId)).map(({grace,...j})=>j)
 ]);
 export function reversible(s,ids,label,fn,now){
  const lanes=[...new Set(ids)],before=s.jobs.filter(j=>lanes.includes(j.conversationId));
@@ -61,7 +61,7 @@ export function restoreChange(s,token,now){
  // Preserve the live order of other chats. Restore affected rows at their original boundaries.
  const result=[];let n=0;
  for(const id of u.order){
-  const job=original.get(id);
+  const job=original.get(id);if(job)delete job.grace;
   if(job)result.push(job.status==='held'?current.get(id):{...job,editRevision:(job.editRevision||0)+2});
   else if(current.has(id)&&n<others.length)result.push(others[n++]);
  }

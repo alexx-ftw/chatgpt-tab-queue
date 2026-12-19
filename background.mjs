@@ -1,3 +1,4 @@
+import {draftList,newer,published,timedStats} from './core/assist.mjs';
 import {conflicts,version,reviewAction,reversible,validUndo,restoreChange} from './core/review.mjs';
 import {mergePlan,applyMerge,profile} from './core/control.mjs';
 import {studioRequest,chainInfo} from './core/flows.mjs';
@@ -130,10 +131,43 @@ const io={...surfaces,now:()=>Date.now(),changed,canStart:()=>!updates.pending,
  busyHint:id=>[...reports.values()].some(r=>r.at>Date.now()-9000&&((r.pathId===id&&r.state==='busy')||r.sidebar?.some(x=>x.id===id&&x.working)))
 };
 const coordinator=createCoordinator({store,io});
+let saves=Promise.resolve();
+function drafts(fn){
+ const task=saves.then(async()=>{
+  const {localDrafts=[]}=await chrome.storage.local.get('localDrafts');
+  const list=draftList(localDrafts,Date.now());
+  const next=await fn(list);
+  if(next!==list||list.length!==localDrafts.length)await chrome.storage.local.set({localDrafts:next});
+  return next;
+ });
+ saves=task.catch(()=>{});return task;
+}
+async function checkChannel(){
+ const manifest=chrome.runtime.getManifest();
+ if(!await chrome.permissions.contains({origins:manifest.optional_host_permissions}))return;
+ let status={at:Date.now()};
+ try{
+  const response=await fetch(manifest.update_url,{credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(12000)});
+  if(!response.ok||!['github.com','release-assets.githubusercontent.com'].includes(new URL(response.url).hostname))throw Error();
+  status.version=published(await response.text(),chrome.runtime.id);
+  if(newer(status.version,manifest.version)){
+   const r=await chrome.runtime.requestUpdateCheck().catch(()=>({status:'unknown'}));
+   status.native=r.status;
+   const {channel}=await chrome.storage.local.get('channel');
+   if(channel?.notified===status.version)status.notified=status.version;
+   else if((await store.getState()).settings.notifications&&chrome.notifications){
+    await chrome.notifications.create('cq-release',{type:'basic',title:'ChatGPT Queue',iconUrl:chrome.runtime.getURL('icons/128.png'),message:'Disponible la versión '+status.version+'. El navegador gestiona la instalación.'});
+    status.notified=status.version;
+   }
+  }
+ }catch{status.error=true;}
+ if((await store.getState()).settings.channel)await chrome.storage.local.set({channel:status});
+}
 async function boot(){
  if(!bootPromise)bootPromise=(async()=>{
   await store.changeState(migrateState);
-  await chrome.alarms.create('cq-monitor',{periodInMinutes:5});
+  if(!await chrome.alarms.get('cq-monitor'))await chrome.alarms.create('cq-monitor',{periodInMinutes:5});
+  if(!await chrome.alarms.get('cq-channel'))await chrome.alarms.create('cq-channel',{periodInMinutes:360});
   await chrome.alarms.create('cq-check',{periodInMinutes:0.5});
  })();return bootPromise;
 }
@@ -152,6 +186,34 @@ const base64=bytes=>{let s='';const a=new Uint8Array(bytes);for(let at=0;at<a.le
 async function handle(m,sender){
  const who=senderInfo(sender);await boot();
  switch(m.type){
+  case 'LOCAL_DRAFT':{
+   if(who.ui||typeof m.text!=='string'||m.text.length>100000||typeof m.key!=='string'||m.key.length>250)throw Error('Borrador no compatible.');
+   await drafts(async list=>{
+    if(!(await store.getState()).settings.localDrafts)return list;
+    const entry={key:who.owner+'-'+m.key,text:m.text,title:String(m.title||'Chat').slice(0,200),at:Date.now()};
+    return draftList(list,entry.at,entry);
+   });return true;
+  }
+  case 'DRAFT_LIST':{
+   if(!who.ui)throw Error('Abre el gestor.');
+   return drafts(list=>m.clear?[]:m.remove?list.filter(d=>d.key!==m.remove||d.at!==m.at):list);
+  }
+  case 'DRAFT_OPT':{
+   if(!who.ui)throw Error('Abre el gestor.');
+   await coordinator.change(s=>{s.settings.localDrafts=m.enabled===true;});
+   if(!m.enabled)await drafts(()=>[]);return true;
+  }
+  case 'CHANNEL_OPT':{
+   if(!who.ui)throw Error('Abre el gestor.');
+   await coordinator.change(s=>{s.settings.channel=m.enabled===true;});
+   if(m.enabled)await checkChannel();else await chrome.storage.local.remove('channel');
+   return true;
+  }
+  case 'STATS':{
+   if(!who.ui)throw Error('Abre el gestor.');
+   const s=await store.getState();
+   return {timings:timedStats(s.history),compat:(await chrome.storage.local.get('compatSummary')).compatSummary};
+  }
   case 'REVIEW':{
    if(!who.ui)throw Error('Abre el gestor.');
    await coordinator.change(s=>m.action==='undo'?restoreChange(s,m.token,Date.now()):reviewAction(s,m,Date.now()));schedule();return true;
@@ -219,7 +281,7 @@ async function handle(m,sender){
   }
   case 'CAPTURE_END':captures.delete(who.owner);schedule();return true;
   case 'UI_ACTIVITY':if(who.ui){const key=sender.documentId||who.owner;if(m.editing)uiActivity.set(key,Date.now()+20000);else uiActivity.delete(key);}return true;
-  case 'UPDATE_INFO':return {last:(await chrome.storage.local.get('lastUpdateCheck')).lastUpdateCheck,version:chrome.runtime.getManifest().version,pending:updates.pending,url:chrome.runtime.getManifest().update_url||null};
+  case 'UPDATE_INFO':return {channel:(await chrome.storage.local.get('channel')).channel,last:(await chrome.storage.local.get('lastUpdateCheck')).lastUpdateCheck,version:chrome.runtime.getManifest().version,pending:updates.pending,url:chrome.runtime.getManifest().update_url||null};
   case 'CHECK_UPDATE':if(!who.ui)throw Error('Abre la vista de la extensión.');{
     const r=await chrome.runtime.requestUpdateCheck();
     await chrome.storage.local.set({lastUpdateCheck:{at:Date.now(),status:r.status,version:r.version||''}});return r;
@@ -395,7 +457,10 @@ async function handle(m,sender){
   case 'EDIT':return coordinator.change(s=>{const j=s.jobs.find(j=>j.id===m.id);if(!j||!['queued','held','error'].includes(j.status))throw Error('Ese mensaje ya se está enviando.');if(typeof m.text!=='string'||m.text.length>2000000||(!m.text.trim()&&!j.files.length))throw Error('Texto inválido.');if(j.text!==m.text)version(j);j.text=m.text;j.doc=null;j.editRevision=(j.editRevision||0)+1;});
   case 'SETTINGS':return coordinator.change(s=>{
    if(who.ui){
-    for(const k of ['questions','contradictions','minimal','titles','monitor','recovery','archive','compact','floating','badges','duplicates'])if(typeof m[k]==='boolean')s.settings[k]=m[k];
+    for(const k of ['loopGuard','decisionsOnly','focusMode','questions','contradictions','minimal','titles','monitor','recovery','archive','compact','floating','badges','duplicates'])if(typeof m[k]==='boolean')s.settings[k]=m[k];
+    if([0,5,10,30].includes(m.delay)){
+     s.settings.delay=m.delay;for(const j of s.jobs)delete j.grace;
+    }
     if(m.archive===false)for(const r of s.removals||[])r.expires=0;
     if(m.palette==='off'||typeof m.palette==='string'&&/^(?:Ctrl\+Alt|Ctrl|Alt)(?:\+Shift)?\+(?:[A-Z0-9]|Enter)$/.test(m.palette))s.settings.palette=m.palette;
     if(Number.isInteger(m.parallel)&&m.parallel>=0&&m.parallel<=8)s.settings.parallel=m.parallel;
@@ -422,18 +487,32 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
  handle(m,sender).then(value=>respond({ok:true,value}),e=>respond({ok:false,error:e.message}))
   .finally(()=>{activeHandlers--;if(updates.pending)schedule();});return true;
 });
+chrome.alarms.onAlarm.addListener(async a=>{
+ if(a.name==='cq-channel'){
+  const s=await store.getState();
+  if(s.settings.channel)await checkChannel().catch(()=>{});
+  if(s.settings.localDrafts)await drafts(list=>list);
+ }
+});
 const misses=new Map();
 async function monitor(){
  const s=await store.getState();if(!s.settings.monitor)return;
+ const summary={at:Date.now(),checked:0,unknown:0,unsupported:0,suspended:0};
  const tabs=await listTabs();
  for(const id of misses.keys())if(!tabs.some(t=>t.id===id))misses.delete(id);
  for(const t of tabs){
-  if(t.discarded||t.frozen||t.status!=='complete'||!t.url?.includes('/c/'))continue;
+  if(!t.url?.includes('/c/'))continue;
+  if(t.discarded||t.frozen){summary.suspended++;continue;}
+  if(t.status!=='complete')continue;
+  summary.checked++;
   const snap=await page(t.id,{cmd:'inspect'}).catch(()=>null);
+  if(snap?.attachments?.unsupported)summary.unsupported++;
+  if(!snap?.ready||snap.state==='unknown')summary.unknown++;
   if(snap?.ready&&snap.state!=='unknown'){misses.delete(t.id);continue;}
   const n=(misses.get(t.id)||0)+1;misses.set(t.id,n);
   if(n===2&&s.settings.notifications&&chrome.notifications)await chrome.notifications.create('cq-monitor',{type:'basic',title:'ChatGPT Queue',iconUrl:chrome.runtime.getURL('icons/128.png'),message:'Un editor sigue sin reconocerse. Comprueba la compatibilidad en Ajustes.'});
  }
+ await chrome.storage.local.set({compatSummary:summary});
 }
 chrome.alarms.onAlarm.addListener(a=>{if(a.name==='cq-monitor')monitor().catch(()=>{});});
 chrome.alarms.onAlarm.addListener(a=>{if(a.name==='cq-check')periodic().catch(()=>{});if(a.name==='cq-check'||a.name.startsWith('queue-planned-'))schedule();});

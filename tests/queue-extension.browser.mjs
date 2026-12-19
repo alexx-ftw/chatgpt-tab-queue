@@ -187,6 +187,26 @@ try {
  await page.reload();await page.waitForFunction(()=>document.querySelector('#questions').checked);
  assert.equal(await page.locator('#shortcut').inputValue(),'Alt+Shift+J');
  assert.equal(await page.locator('#palette').inputValue(),'Ctrl+Alt+L');
+ await page.evaluate(async()=>{
+  await CQClient.rpc('DRAFT_OPT',{enabled:true});
+  await CQClient.rpc('SETTINGS',{delay:10,loopGuard:true,focusMode:true});
+ });
+ const chat=await context.newPage();
+ await chat.route('https://chatgpt.com/**',r=>r.fulfill({contentType:'text/html',body:'<html><title>Synthetic</title><body><main><form data-chatgpt-composer><textarea id="prompt-textarea"></textarea><button type="button" aria-label="Stop">Stop</button></form></main></body></html>'}));
+ await chat.goto('https://chatgpt.com/c/11111111-1111-4111-8111-111111111111');
+ await chat.waitForTimeout(500);
+ await chat.locator('#prompt-textarea').fill('Solo un borrador de prueba');
+ await page.waitForFunction(async()=>(await CQClient.rpc('DRAFT_LIST')).some(d=>d.text==='Solo un borrador de prueba'),null,{timeout:5000});
+ await chat.close();
+ await page.reload();await page.locator('#tools-toggle').click();
+ await page.locator('#local-list').click();
+ assert.equal(await page.locator('#local-entries pre').first().textContent(),'Solo un borrador de prueba');
+ await page.locator('#local-dialog form button').click();
+ assert.equal(await page.locator('#delay').inputValue(),'10');
+ await page.evaluate(()=>CQClient.rpc('DRAFT_OPT',{enabled:false}));
+ assert.deepEqual(await page.evaluate(()=>CQClient.rpc('DRAFT_LIST')),[]);
+ assert.equal((await state()).paused,true);
+ console.log('PASS trusted local draft, closing tab, manager recovery and opt-out deletion');
  console.log('PASS board, expiry, version history, restore, custom shortcuts');
  console.log('PASS profile, pause after, preview, merge, snooze, search');
  console.log('PASS studio, responsive views, automation, CSV, backup, attachment integrity');

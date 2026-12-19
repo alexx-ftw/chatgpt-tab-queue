@@ -1,6 +1,14 @@
 (()=>{
  const en=chrome.i18n?.getUILanguage?.().toLowerCase().startsWith('en');
- const labels=new Map(`Tablero|Board
+ const labels=new Map(`Modo concentración|Focus mode
+Detectar bucles en flujos|Detect loops in flows
+Guardar borradores locales|Save local drafts
+Ver borradores locales|View local drafts
+Comparar versiones con GitHub|Compare versions on GitHub
+Omitir sugerencias opcionales|Ignore optional suggestions
+Margen para pausar antes del envío|Time to pause before sending
+Sin demora|No delay
+Tablero|Board
 Completadas|Completed
 Pendientes|Pending
 En curso|In progress
@@ -208,7 +216,7 @@ Supervisión y copias|Monitoring and backups`.split('\n').map(l=>l.split('|')));
  document.documentElement.lang='en';
  const ui='button,h1,h2,h3,label,label span,summary,nav a,header a,small,option,#summary,.subtitle,.cq-phase span,.empty h2,.batch>span,.step-head strong,#command-list strong';
  function translate(root){
-  if(root.nodeType!==1||root.closest('#board,#versions-list,#library,#md-content,#preview,#prompt-list,#merge-output,#project-filter,#destination,#chats,#after,#extra,#archive-list,.cq-file,#profile-title,.conversation-title,h3[id],textarea'))return;
+  if(root.nodeType!==1||root.closest('#local-entries,#timing-list,#board,#versions-list,#library,#md-content,#preview,#prompt-list,#merge-output,#project-filter,#destination,#chats,#after,#extra,#archive-list,.cq-file,#profile-title,.conversation-title,h3[id],textarea'))return;
   if(root.matches(ui))for(const n of root.childNodes)if(n.nodeType===3&&n.data.trim()){
    const t=n.data.trim(),value=tr(t);if(value!==t)n.data=n.data.replace(t,()=>value);
   }

@@ -11,7 +11,7 @@ document.addEventListener('input',e=>{if(!e.target.closest('#health'))markDirty(
 window.addEventListener('pagehide',()=>{dirty=false;activity();});
 setInterval(()=>{if(dirty)activity();},7000);
 let mode='flow',saved=[],state,graph=[],previewTimer;
-const blank=()=>({url:'',text:'',yes:0,no:0,match:'',engine:'',effort:''});
+const blank=()=>({url:'',text:'',yes:0,no:0,match:'',operator:'contains',engine:'',effort:''});
 function renderGraph(){
  $('nodes').replaceChildren();
  graph.forEach((n,i)=>{
@@ -49,7 +49,9 @@ function renderGraph(){
   opts.append(el('summary',n.engine||'Modelo y razonamiento'),pair,el('small','En chats visibles selecciona también el modelo en ChatGPT.'));
   field(pair,'engine','Nombre exacto del modelo');
   field(pair,'effort','Razonamiento',[['','Actual'],...['minimal','low','medium','high','xhigh','max'].map(x=>[x,x])]);
-  card.append(opts);field(card,'match','Si la respuesta contiene (opcional)');
+  card.append(opts);n.operator||='contains';
+  field(card,'operator','Comparar la respuesta',[['contains','Contiene'],['absent','No contiene'],['starts','Empieza por'],['exact','Es igual a']]);
+  field(card,'match','Texto de la condición (vacío usa la primera ruta)');
   const branches=el('div');branches.className='pair';card.append(branches);
   const routes=[[0,'Terminar'],...graph.map((_,k)=>[k+1,'Paso '+(k+1)])];
   field(branches,'yes','Continuar en',routes);
@@ -121,6 +123,16 @@ $('launch').onclick=run(async()=>{
 function elapsed(ms){return Math.floor(ms/60000)+' min '+Math.floor(ms/1000%60)+' s';}
 async function health(){
  state=await rpc('GET_STATE');
+ const stats=await rpc('STATS');
+ const times=$('timing-list');
+ times.replaceChildren(...stats.timings.map(t=>{
+  const card=el('div');card.className='lane';
+  card.append(el('strong',(state.conversations[t.cid]?.title||'Chat')+' · '+t.model),el('span',t.n+' mediciones · Mediana '+elapsed(t.median)+' · P90 '+elapsed(t.p90)));
+  return card;
+ }));
+ if(!stats.timings.length)times.textContent='Todavía no hay respuestas medidas.';
+ const a=stats.compat;
+ $('monitor-summary').textContent=!state.settings.monitor?'Monitor automático desactivado.':a?'Última revisión '+new Date(a.at).toLocaleString()+' · '+a.checked+' chats · '+a.unknown+' sin identificar · '+a.unsupported+' con contenido no compatible · '+a.suspended+' suspendidos':'Pendiente de la primera revisión.';
  const lanes=$('lanes');lanes.replaceChildren();
  for(const c of Object.values(state.conversations)){
   const jobs=state.jobs.filter(j=>j.conversationId===c.id),w=c.waiting,j=jobs[0];

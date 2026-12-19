@@ -13,7 +13,7 @@ function safeKeys(value){
 export function validateBackup(data){
  safeKeys(data);
  if(data?.format!=='chatgpt-queue-backup'||data.version!==1||!Array.isArray(data.state?.jobs)||!Array.isArray(data.files)||!Array.isArray(data.parts))throw Error('Copia de cola no válida.');
- const s=structuredClone(data.state);delete s.removals;delete s.failures;delete s.requests;delete s.events;delete s.undoChange;for(const j of s.jobs)delete j.versions;
+ const s=structuredClone(data.state);delete s.removals;delete s.failures;delete s.requests;delete s.batchIds;delete s.events;delete s.undoChange;for(const j of s.jobs)delete j.versions;
  if(!s.conversations||typeof s.conversations!=='object'||!s.aliases||typeof s.aliases!=='object'||!Array.isArray(s.history)||!s.settings||data.files.length>10000||s.jobs.length>10000)throw Error('Estructura de copia no válida.');
  const ids=new Set(),needed=new Set();
  for(const [id,c] of Object.entries(s.conversations)){
@@ -25,10 +25,10 @@ export function validateBackup(data){
   c.isNew=target.isNew;
   if(target.kind)c.kind=target.kind;else delete c.kind;
  }
- s.settings.snapshots=false;s.settings.recovery=false;s.settings.archive=false;s.settings.monitor=false;
+ s.settings.localDrafts=false;s.settings.channel=false;s.settings.snapshots=false;s.settings.recovery=false;s.settings.archive=false;s.settings.monitor=false;
  s.settings.parallel=0;s.settings.notifications=false;s.settings.unattended=false;
  for(const j of s.jobs){
-  delete j.flow;delete j.recurrence;
+  delete j.grace;delete j.flow;delete j.recurrence;
   if(j.after&&(!s.conversations[j.after]||typeof j.after!=='string'||j.after===j.conversationId))throw Error('Dependencia de chat no válida.');
   if(j.run&&(!Number.isInteger(j.run.index)||!Number.isInteger(j.run.count)||j.run.index<2||j.run.index>j.run.count||j.run.count>10||typeof j.run.id!=='string'||typeof j.run.stop!=='string'||j.run.stop.length>200||(!j.link&&!j.boundReply)))throw Error('Secuencia no válida.');
   if(j.expiresAt!==undefined&&(!Number.isSafeInteger(j.expiresAt)||j.expiresAt<1||j.expiresAt>8640000000000000))throw Error('Caducidad no válida.');
@@ -65,7 +65,7 @@ export async function exportBackup(automatic=false){
   for(const c of Object.values(out.state.conversations)){c.waiting=null;delete c.previousDigest;}
   for(const j of out.state.jobs){delete j.flow;delete j.recurrence;if(j.run||j.link||j.boundReply||j.after){j.status='held';j.reason='Revisa el enlace o la condición de la copia antes de reintentar.';}delete j.run;delete j.link;delete j.boundReply;delete j.after;}
  }
- delete out.state.undoChange;for(const j of out.state.jobs)delete j.versions;delete out.state.removals;delete out.state.failures;
+ delete out.state.batchIds;delete out.state.undoChange;for(const j of out.state.jobs)delete j.versions;delete out.state.removals;delete out.state.failures;
  validateBackup(out);
  if((await getState()).revision!==out.state.revision)throw Error('La cola cambió durante la exportación. Repite la operación.');
  return out;

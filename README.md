@@ -42,6 +42,18 @@ v0.5.1 database/client modules. It is a data-transfer tool, not an updater.
 Transfer files contain private data: never upload them to this repository.
 The transfer screen currently caps total attachment data at 256 MiB.
 
+## v1.5.0 · Revisión antes de enviar
+
+Las funciones nuevas son opcionales. Se activan en **Todas las colas → Ajustes y herramientas**.
+
+- **Margen para pausar** añade 5, 10 o 30 segundos cuando el siguiente envío automático ya está listo. Pausar conserva el mensaje. Reanudar vuelve a contar. El margen no afecta a Enter nativo ni a una redirección manual. El navegador puede alargar la espera.
+- **Modo concentración** oculta el panel durante la generación y lo muestra si hace falta intervenir. **Omitir sugerencias opcionales** afina la pausa ante preguntas con reglas locales en español e inglés. Ante dudas, deja desactivada esta última opción.
+- **Guardar borradores locales** conserva hasta 20 textos de hasta 100 000 caracteres durante 24 horas en el perfil del navegador. Se guardan al escribir, con un margen de 600 ms, y se intenta guardar al ocultar o cerrar la pestaña. Puede perderse la última pulsación ante un cierre brusco. No incluye adjuntos ni selecciones. Los textos se comparten entre cuentas del mismo perfil, quedan fuera de las exportaciones y se recuperan manualmente desde **Ver borradores locales**. Desactivar la opción borra los textos guardados.
+- En **Flujos**, elige si la respuesta contiene el texto, no lo contiene, empieza por él o coincide por completo. Las comparaciones no distinguen mayúsculas. **Detectar bucles** pausa el flujo si un mismo paso repite una respuesta, ignorando mayúsculas y espacios, dentro de los 24 pasos anteriores. Reanudar permite avanzar una vez.
+- **Supervisión** muestra mediana y percentil 90 por conversación, modelo y esfuerzo detectados para los últimos 100 envíos. El tiempo incluye esperas del navegador. El monitor opcional resume los editores no reconocidos, contenido incompatible y pestañas suspendidas cada cinco minutos.
+- **Comparar versiones con GitHub** solicita acceso opcional a github.com y release-assets.githubusercontent.com para consultar el archivo público updates.xml al activar la opción y cada seis horas. No envía mensajes, adjuntos ni cookies. Si hay una versión posterior solicita al navegador una comprobación nativa y, si habilitaste los avisos, te informa. El navegador decide cuándo descargar e instalar el CRX. Al desactivar la opción se retiran los permisos opcionales de esos dominios.
+- Correcciones de la 1.4.0 incluidas en esta entrega. Deshacer restaura orden y dependencias, admite pendientes retenidos sin intento y rechaza cambios posteriores de contenido. Se evitan dobles acciones de lote, se conserva la versión previa a un prefijo, se señalan todas las órdenes contradictorias y se reinicia el progreso al cambiar de cola. También se traducen los encabezados del tablero y se prueban el contenido de sus columnas y el plazo exacto de caducidad.
+
 ## v1.4.0 · Revisión y control de envíos
 
 - En **Ajustes y herramientas**, activa **Pausar ante preguntas** para revisar el último turno de los chats estándar antes de enviar. Una pregunta final, una solicitud de confirmación reconocida o una respuesta ilegible detienen esa cola. Reanuda el chat individual para aceptar ese turno. Reanudar todo conserva las pausas por pregunta. El detector local en español e inglés puede equivocarse y no interpreta el significado completo.

@@ -450,3 +450,21 @@ test('a visible quota warning blocks dispatch and clearing it permits a single s
  await steps(f);assert.equal(f.s.jobs[0].status,'queued');
  p.quota=false;await steps(f);assert.equal(f.calls.filter(x=>x[2]==='localSend').length,1);
 });
+test('pause during grace retains the message, then resumes with a fresh countdown',async()=>{
+ const f=fixture();f.s.settings.delay=10;f.add(A,'go');
+ await steps(f,4);assert.ok(f.s.jobs[0].grace);await f.c.pause(A);await steps(f,8);
+ assert.equal(f.s.jobs[0].status,'queued');assert.equal(f.s.jobs[0].grace,undefined);
+ await f.c.resume(A);await steps(f,3);assert.equal(f.s.jobs[0].status,'queued');
+ await steps(f);assert.equal(f.calls.filter(x=>x[2]==='localSend').length,1);
+});
+test('a repeating flow pauses on the second identical result and resumes once',async()=>{
+ const {startFlow}=await import('../core/flows.mjs'),f=fixture();
+ f.s.settings.loopGuard=true;
+ startFlow(f.s,{nodes:[{url:'https://chatgpt.com/c/'+A,engine:'',effort:'',text:'Revisa',match:'',yes:1,no:0}],limit:3},100);
+ const normal=f.io.page;f.io.page=(id,args)=>args.cmd==='readReply'?{id:args.finalId,text:'Sin cambios'}:normal(id,args);
+ await steps(f);
+ for(const id of ['one','two']){Object.assign(f.pages.get(4),{state:'idle',finalId:id});await steps(f);}
+ assert.ok(f.s.conversations[A].paused);assert.match(f.s.conversations[A].reason,/repetida/);
+ assert.equal(f.calls.filter(x=>x[2]==='localSend').length,2);
+ await f.c.resume(A);await steps(f);assert.equal(f.calls.filter(x=>x[2]==='localSend').length,3);
+});
