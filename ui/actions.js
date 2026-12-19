@@ -6,6 +6,18 @@
  let state,refresh,report,drag;
  async function apply(action,ids,destination){
   try{
+   if(['merge','hybrid'].includes(action)){
+    const params={ids,hybrid:action==='hybrid'};
+    const preview=await rpc('MERGE',params),dialog=$('merge-preview');
+    $('merge-count').textContent=ids.length+' mensajes → '+preview.length+' envíos';
+    $('merge-output').replaceChildren(...preview.map((part,i)=>make('pre',(i+1)+' · '+part.text)));
+    $('merge-back').onclick=()=>dialog.close();
+    $('merge-apply').onclick=async()=>{
+     try{await rpc('MERGE',{...params,preview});selected.clear();dialog.close();await refresh();}
+     catch(e){dialog.close();report(e);}
+    };
+    dialog.showModal();return;
+   }
    const prefix=action==='prefix'?prompt('Texto que se añadirá al inicio de cada mensaje'):null;
    if(action==='prefix'&&!prefix)return;
    if(['copy','move'].includes(action)){
@@ -18,7 +30,7 @@
  }
  const summary=make('span',''),dest=make('select','');dest.setAttribute('aria-label','Chat de destino');
  box.append(summary,dest);
- for(const [key,label] of Object.entries({move:'Mover',copy:'Copiar',prefix:'Añadir prefijo',remove:'Retirar',cancel:'Cancelar'})){
+ for(const [key,label] of Object.entries({merge:'Fusionar',hybrid:'Híbrido',move:'Mover',copy:'Copiar',prefix:'Añadir prefijo',remove:'Retirar',cancel:'Cancelar'})){
   const b=make('button',label);b.onclick=()=>{if(key==='cancel'){selected.clear();sync();}else apply(key,[...selected],dest.value);};box.append(b);
  }
  function sync(){

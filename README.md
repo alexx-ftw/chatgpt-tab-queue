@@ -42,6 +42,16 @@ v0.5.1 database/client modules. It is a data-transfer tool, not an updater.
 Transfer files contain private data: never upload them to this repository.
 The transfer screen currently caps total attachment data at 256 MiB.
 
+## v1.3.0 · Control de la cola y recuperación
+
+- El orden secuencial sigue activo por defecto. En **Todas las colas**, selecciona varios mensajes de un chat y usa **Fusionar** o **Híbrido**. Comprueba los textos y el número de envíos antes de aplicar. El modo híbrido separa adjuntos, pasos enlazados, formato enriquecido y algunas dependencias detectadas por palabras clave. Revisa siempre el significado. Reducir los envíos no garantiza un ahorro de cuota.
+- **Perfil** agrupa chats por nombre de proyecto local, permite definir modelo y esfuerzo para nuevos planes sin selección explícita y ofrece comprobaciones de cuenta y contexto. La extensión no cambia el modelo en un editor abierto. El modo estricto espera si ChatGPT no muestra un identificador de cuenta estable. Es una protección de envío. Las colas comparten el almacenamiento del perfil del navegador.
+- Puedes posponer un pendiente 5, 15, 30 o 60 minutos, pausar tras el próximo envío confirmado o saltar al siguiente aviso. Si cambió el último turno con la protección activa, revisa el chat antes de aceptar el contexto nuevo. Una respuesta con una señal explícita de truncamiento detiene el avance.
+- **Redirigir respuesta** requiere un control nativo inequívoco durante una generación manual, el editor vacío y un primer pendiente de texto compatible. No se pulsa Detener. Si falta la función, se conserva la cola normal.
+- El gestor añade un registro local de cambios de estado (hasta 250 eventos), búsqueda en plantillas, flujos e historial disponible, y vistas previas de PDF (32 MiB) y texto o código (2 MiB). El PDF requiere el visor del navegador. Se pueden activar el contador reducido y los controles principales en inglés se seleccionan automáticamente según el navegador. Algunos avisos y ayudas siguen en español.
+- Se comprueban los identificadores y el orden al actualizar. Un envío sin confirmar queda pendiente de revisión. La restauración verifica las firmas de los adjuntos cuando existen. El estudio recuerda las 200 solicitudes recientes para evitar duplicados ante reintentos.
+- Las pruebas locales incluyen 600 mensajes en 40 chats con desconexiones y reinicios simulados, comprobaciones de cambio de cuenta, vista previa obsoleta y una prueba de extensión en Chromium con la red bloqueada.
+
 ## v1.2.0 · Flujos, importación y supervisión
 
 La versión que muestra Brave procede de `manifest.version`. La 1.1.0 llevaba una

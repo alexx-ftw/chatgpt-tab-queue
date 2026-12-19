@@ -27,6 +27,7 @@
   }
   function setIcon(button, name) { if (button.dataset.icon === name) return; button.dataset.icon = name; button.replaceChildren(icon(name)); }
   function button(label, fn, name, notify = () => {}) {
+    label=globalThis.CQTranslate?.(label)||label;
     const b = el('button', name ? undefined : label, name ? 'cq-icon-button' : 'cq-button'); b.type = 'button'; b.title = label; b.setAttribute('aria-label',label);
     if (name) setIcon(b,name);
     b.addEventListener('click', async () => { if (b.dataset.pending === 'true') return; b.dataset.pending = 'true'; b.setAttribute('aria-busy','true'); try { await fn(); } catch (e) { notify(e.message); } finally { b.dataset.pending = 'false'; b.removeAttribute('aria-busy'); } });
@@ -45,7 +46,7 @@
   function phase(job, paused = false) {
     const known = {held:['Revisar borrador','warning'],preparing:['Preparando','clock'],submitting:['Confirmando envío','clock'],uncertain:['Envío incierto','warning'],error:['Requiere revisión','warning']};
     const [label, symbol] = known[job?.status] || (paused ? ['En pausa','pause'] : ['Pendiente','clock']);
-    return {label, symbol, attention:['held','uncertain','error'].includes(job?.status)};
+    return {label:globalThis.CQTranslate?.(label)||label, symbol, attention:['held','uncertain','error'].includes(job?.status)};
   }
   function queueStatus(c, jobs, {paused=false,busy=false} = {}) {
     if(c?.editing)return paused?'Editando · En pausa global':'Editando';
@@ -76,13 +77,14 @@
       const c=state.conversations[j.conversationId] || {id:j.conversationId,title:'Conversación'};
       if (!map.has(c.id)) map.set(c.id,{conversation:c,all:[],jobs:[]});
       const g=map.get(c.id);g.all.push(j);
-      const match=!needle || normalize([c.title,j.text,...(j.files||[]).map(f=>f.name)].join('\n')).includes(needle);
+      const match=!needle || normalize([c.title,c.project,j.text,...(j.files||[]).map(f=>f.name)].join('\n')).includes(needle);
       const filter=mode==='all' || (mode==='paused' && (state.paused||c.paused)) || (mode==='review' && ['held','error','uncertain'].includes(j.status));
       if ((match && filter) || keep.has(j.id)) g.jobs.push(j);
     }
     return [...map.values()].filter(g=>g.jobs.length);
   }
   const css = `
+    @media(prefers-reduced-motion:no-preference){.cq-job{animation:cq-enter .16s ease-out}@keyframes cq-enter{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}}
     .cq-job{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:9px;padding:14px 0;border-top:1px solid var(--q-line);color:var(--q-fg);position:relative;min-width:0}
     .cq-number{color:var(--q-muted);font:12px/1.6 var(--q-font,system-ui);font-variant-numeric:tabular-nums;padding-top:2px;text-align:center}
     .cq-body{min-width:0}.cq-text{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.6;margin:0}.cq-actions{display:flex;align-items:flex-start;gap:1px;align-self:start}
@@ -327,7 +329,8 @@
       const m=job.model||{},model=m.engine||m.effortLabel||'',effort=m.effort||'';
       if(v.plan)v.plan.hidden=!!job.chain||!!job.run||!queued&&!job.planBlocked;
       const date=job.notBefore>Date.now()?new Date(job.notBefore).toLocaleString('es-ES',{dateStyle:'short',timeStyle:'short'}):'';
-      const detail=[job.chain?.label,job.run&&('Turno '+job.run.index+'/'+job.run.count),job.after&&'Espera otra cola',date&&'Desde '+date,job.link?'Vinculado':'',model,effort&&!model.toLowerCase().includes(effort.toLowerCase())?effort:'',age(job.createdAt)].filter(Boolean).join(' · ');
+      const waiting=ctx.waitReason&&index===0?ctx.waitReason:index>0&&queued?'Detrás de '+index:'';
+      const detail=[waiting,job.chain?.label,job.run&&('Turno '+job.run.index+'/'+job.run.count),job.after&&'Espera otra cola',date&&'Desde '+date,job.link?'Vinculado':'',model,effort&&!model.toLowerCase().includes(effort.toLowerCase())?effort:'',age(job.createdAt)].filter(Boolean).join(' · ');
       text(v.meta,detail);v.meta.hidden=!detail;
       if(job.createdAt)v.meta.title=new Date(job.createdAt).toLocaleString('es-ES');
       const p=phase(job,ctx.paused);v.node.dataset.attention=String(p.attention);
@@ -344,7 +347,12 @@
       text(v.reason,reason);v.reason.hidden=!reason;
       const fileSig=JSON.stringify(job.files||[]);
       if(fileSig!==v.fileSig){v.fileSig=fileSig;v.files.replaceChildren();for(const f of job.files||[]){const image=/^image\/(png|jpeg|gif|webp|avif)$/i.test(f.type)&&f.size<=12*1024*1024;
-        const chip=el(image?'button':'span',undefined,'file cq-file');
+        const doc=options.plan&&(/\.(?:pdf|txt|md|[cm]?js|tsx?|jsx|py|rs|go|java|cpp|h|css|html|json|yaml|yml|xml|sh|log|csv|sql)$/i.test(f.name)||f.type==='application/pdf');
+        const chip=el(image||doc?'button':'span',undefined,'file cq-file');
+        if(doc){
+          chip.type='button';chip.setAttribute('aria-label','Abrir vista previa de '+f.name);
+          chip.onclick=()=>window.open('preview.html?'+new URLSearchParams({job:job.id,file:f.id}),'_blank','noopener');
+        }
         if(image){
           chip.type='button';chip.setAttribute('aria-label','Vista previa de '+f.name);chip.setAttribute('aria-expanded','false');
           let preview;

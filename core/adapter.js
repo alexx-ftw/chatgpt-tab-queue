@@ -64,6 +64,7 @@ globalThis.CQPage = function CQPage(args) {
   const localId=form?.querySelector('[data-above-composer-conversation-id]')?.getAttribute('data-above-composer-conversation-id')||null;
   const route=location.origin+location.pathname;
   function ensureRoute(){
+    if(args.account&&(args.account!==account||accountConflict))throw Error('Cambió la cuenta antes del envío.');
     if(selectedFrame&&(!selectedFrame.isConnected||pageWorld.document!==document))throw Error('El contexto interno cambió o se cerró. No se enviará desde el documento anterior.');
     if(location.origin!=='https://chatgpt.com')throw Error('Dominio inesperado.');
     if(args.conversationId&&!args.conversationId.startsWith('draft:')&&pathId!==args.conversationId)throw Error('La conversación ha cambiado.');
@@ -497,7 +498,15 @@ globalThis.CQPage = function CQPage(args) {
        /^(continue generating|continuar generando|continuar generación|retry|try again|reintentar|inténtalo de nuevo)$/i.test(words(b.getAttribute('aria-label')||b.textContent))):[];
   const control=controls.length===1?controls[0]:null;
   const recovery=control?(/^continu/i.test(words(control.getAttribute('aria-label')||control.textContent))?'continue':error&&/generat(?:ing|e).*response|response.*(?:failed|error)|network error|error de red|generar.*respuesta|error al generar/i.test(blocked)?'retry':null):null;
-  const snapshot={recovery,quota,editorMethod:pmView()?'transaction':editor?.tagName==='TEXTAREA'?'textarea':editor?'native-edit':'unavailable',route,pathId,localId,surfaceKind:dotForm?(replyPanel?'dot-replies':'dot-main'):'chatgpt',activitySource,completionSource,title:document.title.replace(/\s*[-|·]\s*ChatGPT\s*$/i,''),state,sendEnabled:!!send&&enabled(send),text:textOf(editor),attachments:{count:at.count,items:at.items,unsupported:at.unsupported,loading:at.loading,selections:at.selections.map(s=>s.text),selectionError:at.selectionError,annotationCount:at.annotationCount,annotationError:at.annotationError,annotationCaptureAvailable:!!pathId&&!!at.annotationGroup&&!at.otherUnsupported},blocked,lastUser,finalId,model,options,ready:!!editor&&(!dotKey||!!dotIdentity),oldUserscript:!!document.getElementById('eros-tab-queue')};
+  // Inspect only profile controls rendered by the site. Never read credentials.
+  const accounts=new Set([...document.querySelectorAll('[data-testid="accounts-profile-button"],[data-testid="profile-button"],[data-testid="account-menu-button"]')]
+    .filter(e=>visible(e)&&!e.closest('article,[data-turn-key],form')).map(e=>e.getAttribute('data-account-id')||e.getAttribute('data-user-id')||e.querySelector('[data-account-id]')?.getAttribute('data-account-id')||'').filter(Boolean));
+  const account=accounts.size===1?[...accounts][0]:null,accountConflict=accounts.size>1;
+  const interrupted=!!turn&&[...turn.querySelectorAll('[data-is-truncated="true"],[data-finish-reason="length"],[data-testid="response-interrupted"]')].some(visible);
+  const steering=buttons.filter(b=>visible(b)&&enabled(b)&&!STOP.test(label(b))&&
+    (b.matches('[data-testid="steer-button"],[data-testid="steer-message-button"]')||/^(steer|steer response|redirigir respuesta|dar instrucciones)$/i.test(label(b))));
+  const canSteer=state==='busy'&&steering.length===1&&!dotForm;
+  const snapshot={account,accountConflict,interrupted,canSteer,recovery,quota,editorMethod:pmView()?'transaction':editor?.tagName==='TEXTAREA'?'textarea':editor?'native-edit':'unavailable',route,pathId,localId,surfaceKind:dotForm?(replyPanel?'dot-replies':'dot-main'):'chatgpt',activitySource,completionSource,title:document.title.replace(/\s*[-|·]\s*ChatGPT\s*$/i,''),state,sendEnabled:!!send&&enabled(send),text:textOf(editor),attachments:{count:at.count,items:at.items,unsupported:at.unsupported,loading:at.loading,selections:at.selections.map(s=>s.text),selectionError:at.selectionError,annotationCount:at.annotationCount,annotationError:at.annotationError,annotationCaptureAvailable:!!pathId&&!!at.annotationGroup&&!at.otherUnsupported},blocked,lastUser,finalId,model,options,ready:!!editor&&(!dotKey||!!dotIdentity),oldUserscript:!!document.getElementById('eros-tab-queue')};
   // Historical lookup is limited to the first user message after the saved
   // pre-send baseline. Never scan arbitrary old identical messages for a match.
   if(Object.hasOwn(args,'receiptAfter')){
@@ -754,7 +763,7 @@ globalThis.CQPage = function CQPage(args) {
     ensureRoute();
     const old=globalThis[LOCAL];
     if(old)return old.token===args.token?{ok:true,backup:old.backup}:{ok:false,reason:'El editor ya tiene un envío reservado.'};
-    if(state!=='idle'||blocked||at.count||at.unsupported)return {ok:false,reason:'El editor contiene contexto nativo o no está disponible.'};
+    if((args.steer?!canSteer:state!=='idle')||blocked||at.count||at.unsupported)return {ok:false,reason:'El editor contiene contexto nativo o no está disponible.'};
     if(args.beforeUser!==undefined&&(lastUser?.id||null)!==args.beforeUser)return {ok:false,reason:'La conversación cambió antes de reservar el editor.'};
     const g={kind,token:args.token,text:args.text,backup:capture(),editor,form,pathId,localId,beforeUser:lastUser?.id||null,
       expires:Date.now()+240000,clicked:false,interrupted:false,listeners:[],readonly:editor.getAttribute('aria-readonly')};
@@ -809,7 +818,7 @@ globalThis.CQPage = function CQPage(args) {
   async function localSend(){
     const unchanged=reason=>({clicked:false,restored:true,reason});
     try{ensureRoute();}catch(e){return unchanged(e.message);}
-    if(state!=='idle'||blocked||at.count||at.unsupported)return unchanged('El editor no está listo para enviar.');
+    if((args.steer?!canSteer:state!=='idle')||blocked||at.count||at.unsupported)return unchanged('El editor no está listo para enviar.');
     if((args.expectText!==undefined&&snapshot.text!==args.expectText)||(args.expectDoc&&JSON.stringify(capture().doc)!==JSON.stringify(args.expectDoc)))return unchanged('El borrador cambió; se conserva la edición más reciente.');
     if(args.beforeUser!==undefined&&(lastUser?.id||null)!==args.beforeUser)return unchanged('Ha aparecido un mensaje nuevo.');
     for(const key of ['engine','effort'])if(args.model?.[key]&&args.model[key]!==model[key])return unchanged('El modelo cambió. No se han tocado tus controles.');
@@ -836,13 +845,13 @@ globalThis.CQPage = function CQPage(args) {
           break;
         }
         reason='';
-        if(current.state==='idle'&&current.sendEnabled&&!current.blocked){
+        if((args.steer?current.canSteer:current.state==='idle'&&current.sendEnabled)&&!current.blocked){
           attempted=true;
-          const r=CQPage({cmd:'send',conversationId:current.pathId||undefined,token:g.token,text:args.text,expectedFiles:[],beforeUser:g.beforeUser,rpcDeadline:args.rpcDeadline});
+          const r=CQPage({cmd:'send',account:args.account,steer:args.steer,model:args.model,options:args.options,conversationId:current.pathId||undefined,token:g.token,text:args.text,expectedFiles:[],beforeUser:g.beforeUser,rpcDeadline:args.rpcDeadline});
           attempted=r.clicked;
           if(r.clicked){clicked=true;g.clicked=true;break;}
         }
-        if(current.state==='busy')break;
+        if(current.state==='busy'&&!args.steer)break;
         await new Promise(r=>setTimeout(r,25));
       }
       if(clicked){
@@ -1004,10 +1013,10 @@ globalThis.CQPage = function CQPage(args) {
       if(args.beforeUser!==undefined&&(lastUser?.id||null)!==args.beforeUser)return {clicked:false,snapshot};
       if(args.model)for(const k of ['engine','effort'])if(args.model[k]&&args.model[k]!==model[k])return {clicked:false,snapshot};
       if(args.options){const names=x=>(x||[]).map(o=>words(o.label)).sort();if(JSON.stringify(names(args.options))!==JSON.stringify(names(options)))return {clicked:false,snapshot};}
-      if(state!=='idle'||blocked||at.loading||!send||!enabled(send)||clean(snapshot.text)!==clean(args.text)||!matchesFiles(args.expectedFiles||[]))return {clicked:false,snapshot};
+      if((args.steer?!canSteer:state!=='idle'||!send||!enabled(send))||blocked||at.loading||clean(snapshot.text)!==clean(args.text)||!matchesFiles(args.expectedFiles||[]))return {clicked:false,snapshot};
       // This is the only Send click in the entire extension.
       if(lease&&args.token===lease.token)lease.clicked=true;
-      send.click();return {clicked:true};
+      if(args.steer)steering[0].click();else send.click();return {clicked:true};
     }
     case 'options':{
       ensureRoute();

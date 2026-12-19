@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ChatGPT Queue · Tab",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Tab encola texto y adjuntos. Colas independientes con contextos internos, sin abrir pestañas ni cambiar el chat visible.",
   "minimum_chrome_version": "120",
   "optional_permissions": ["notifications"],
@@ -43,6 +43,7 @@
         "core/adapter.js",
         "core/client.js",
         "core/file-matching.js",
+        "ui/locale.js",
         "ui/view.js",
         "content.js"
       ],

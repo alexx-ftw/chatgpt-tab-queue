@@ -13,7 +13,7 @@ function safeKeys(value){
 export function validateBackup(data){
  safeKeys(data);
  if(data?.format!=='chatgpt-queue-backup'||data.version!==1||!Array.isArray(data.state?.jobs)||!Array.isArray(data.files)||!Array.isArray(data.parts))throw Error('Copia de cola no válida.');
- const s=structuredClone(data.state);delete s.removals;delete s.failures;
+ const s=structuredClone(data.state);delete s.removals;delete s.failures;delete s.requests;delete s.events;
  if(!s.conversations||typeof s.conversations!=='object'||!s.aliases||typeof s.aliases!=='object'||!Array.isArray(s.history)||!s.settings||data.files.length>10000||s.jobs.length>10000)throw Error('Estructura de copia no válida.');
  const ids=new Set(),needed=new Set();
  for(const [id,c] of Object.entries(s.conversations)){
@@ -62,7 +62,7 @@ export async function exportBackup(automatic=false){
  if(automatic){
   out.state.draftBackups={};out.state.history=[];out.state.helpers={};
   for(const c of Object.values(out.state.conversations)){c.waiting=null;delete c.previousDigest;}
-  for(const j of out.state.jobs){delete j.flow;delete j.recurrence;delete j.run;delete j.link;delete j.boundReply;delete j.after;}
+  for(const j of out.state.jobs){delete j.flow;delete j.recurrence;if(j.run||j.link||j.boundReply||j.after){j.status='held';j.reason='Revisa el enlace o la condición de la copia antes de reintentar.';}delete j.run;delete j.link;delete j.boundReply;delete j.after;}
  }
  delete out.state.removals;delete out.state.failures;
  validateBackup(out);
@@ -77,7 +77,9 @@ export async function importBackup(data){
   const hashes=[];
   for(const part of chunks)hashes.push(await checksum(part.bytes));
   if(f.hashes&&JSON.stringify(f.hashes)!==JSON.stringify(hashes))throw Error('La copia contiene un adjunto dañado.');
-  f.next=chunks.length;f.hashes=hashes;f.signature=await checksum(new TextEncoder().encode(hashes.join('')));
+  const signature=await checksum(new TextEncoder().encode(hashes.join('')));
+  if(f.signature&&signature!==f.signature||incoming.state.jobs.some(j=>j.files.some(x=>x.id===f.id&&x.signature&&x.signature!==signature)))throw Error('La copia contiene un adjunto dañado.');
+  f.next=chunks.length;f.hashes=hashes;f.signature=signature;
   for(const j of incoming.state.jobs)for(const item of j.files)if(item.id===f.id)item.signature=f.signature;
  }
  const db=await openDB(),tx=db.transaction(['meta','files','parts'],'readwrite'),end=done(tx);

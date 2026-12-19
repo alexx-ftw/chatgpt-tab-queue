@@ -51,22 +51,48 @@ export function nextStep(s,w,snap,reply,now){
   const node=flow.nodes[flow.step-1];
   if(!snap.finalId||snap.finalId===w.beforeFinal||snap.lastUser?.id!==w.receiptId||reply?.id!==snap.finalId||!reply?.text?.trim()||reply.text.length>100000)throw Error('No se pudo verificar el último turno del flujo.');
   const step=!node.match||reply.text.toLowerCase().includes(node.match.toLowerCase())?node.yes:node.no;
-  if(step)enqueue(s,{...flow,step,left:flow.left-1},now,reply.text);
+  if(step){
+   const job=enqueue(s,{...flow,step,left:flow.left-1},now,reply.text);
+   if(w.account)job.account=w.account;
+  }
  }
  if(w.recurrence){
   const r=w.recurrence,period=r.minutes*60000;
   const base=r.base+(Math.floor(Math.max(0,now-r.base)/period)+1)*period;
   const target=s.conversations[w.cid];
   const job=addJob(s,{target,text:r.text,files:[]},now);
-  job.notBefore=base;
-  if(r.left>1)job.recurrence={base,minutes:r.minutes,left:r.left-1};
+  job.chainId=r.id;job.notBefore=base;
+  if(r.left>1)job.recurrence={id:r.id,base,minutes:r.minutes,left:r.left-1};
  }
 }
 export function cancelChain(s,id){
+ if(!id||typeof id!=='string')throw Error('Identificador de secuencia inválido.');
+ for(const j of [...s.jobs]){
+  if(j.flow?.id!==id&&j.chainId!==id)continue;
+  if(j.status==='queued'&&!j.attempt&&!j.files.length&&!s.conversations[j.conversationId]?.editPause){
+   s.jobs.splice(s.jobs.indexOf(j),1);
+  }else{
+   delete j.flow;delete j.recurrence;delete j.chainId;
+   if(['preparing','queued'].includes(j.status)){
+    const c=s.conversations[j.conversationId];c.paused=true;c.reason='Secuencia cancelada. Revisa el pendiente antes de continuar.';
+    if(c.editPause)c.editPause.resume=false;
+   }
+  }
+ }
  for(const c of Object.values(s.conversations)){
   const w=c.waiting;
   if(w?.flow?.id===id||w?.recurrence?.id===id){delete w.flow;delete w.recurrence;}
  }
+}
+export function studioRequest(s,p,now){
+ if(p.action==='stop'){cancelChain(s,p.id);return true;}
+ if(!p.requestId||typeof p.requestId!=='string'||p.requestId.length>80)throw Error('Vuelve a abrir el gestor.');
+ const prior=s.requests?.find(r=>r.id===p.requestId);
+ if(prior)return prior.result;
+ if(!['flow','import'].includes(p.action))throw Error('Acción no reconocida.');
+ const result=p.action==='flow'?startFlow(s,p,now):importRows(s,p,now);
+ s.requests=[{id:p.requestId,result},...(s.requests||[])].slice(0,200);
+ return result;
 }
 export function chainInfo({flow,recurrence}){
  return flow?{id:flow.id,label:'Paso '+flow.step+' · '+flow.left+' turnos máx.'}:recurrence?{id:recurrence.id,label:'Repetir cada '+recurrence.minutes+' min · '+recurrence.left+' más'}:null;

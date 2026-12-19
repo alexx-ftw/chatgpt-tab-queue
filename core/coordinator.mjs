@@ -1,3 +1,4 @@
+import {logChanges,mismatch} from './control.mjs';
 import {nextStep} from './flows.mjs';
 import {schedulePlan,available,readyAfter,stopReason} from './workflows.mjs';
 import {resolveReply} from './plans.mjs';
@@ -21,7 +22,7 @@ export function createCoordinator({store,io}) {
       (s.failures??=[]).unshift({id:j.id,conversationId:j.conversationId,status:j.status,at:now(),fileCount:j.files.length});
       s.failures.length=Math.min(100,s.failures.length);
     }
-    return result;
+    logChanges(s,prior,now());return result;
   });await emit();return v;};
   const find=(s,id)=>s.jobs.find(j=>j.id===id);
   async function live(id,status=null){const s=await store.getState(),j=find(s,id);return j&&(!status||j.status===status)&&!s.paused&&!s.conversations[j.conversationId]?.paused?j:null;}
@@ -261,13 +262,13 @@ export function createCoordinator({store,io}) {
     if(!sameConfiguration(j,snap,s.settings)){await note(j.conversationId,'El modelo o las herramientas han cambiado. No se modificarán tus controles automáticamente.');return;}
     await note(j.conversationId,'');
     const backup=await io.page(j.attempt.tabId,{cmd:'capture',conversationId:j.conversationId});
-    if(!backup?.ready)return;
+    if(!backup?.ready||mismatch(s.conversations[j.conversationId],j,backup)||j.attempt.steer&&(!backup.canSteer||backup.text))return;
     const saved=await saveBackup(j,backup);if(!saved.result)return;
-    const {result:permit}=await change(state=>{const x=find(state,j.id);if(!x||x.status!=='preparing'||state.paused||state.conversations[x.conversationId].paused||io.captureActive?.(x.conversationId))return null;return markSubmitting(state,j.id,now());});
+    const {result:permit}=await change(state=>{const x=find(state,j.id);if(!x||x.status!=='preparing'||x.attempt?.token!==j.attempt.token||state.paused||state.conversations[x.conversationId].paused||io.captureActive?.(x.conversationId))return null;return markSubmitting(state,j.id,now());});
     if(!permit)return;
     try{
       if(!find(await store.getState(),j.id))return;
-      const r=await io.page(j.attempt.tabId,{cmd:'localSend',conversationId:j.conversationId,localId:s.conversations[j.conversationId]?.localId,token:j.attempt.token,text:j.text,doc:j.doc,
+      const r=await io.page(j.attempt.tabId,{cmd:'localSend',account:j.account,steer:j.attempt.steer===true,conversationId:j.conversationId,localId:s.conversations[j.conversationId]?.localId,token:j.attempt.token,text:j.text,doc:j.doc,
         expectText:backup.text,expectDoc:backup.doc,beforeUser:j.attempt.beforeUser,expectedFiles:[],model:(s.settings.preserveModel||j.flow)?j.model:null,options:j.options||[]});
       if(!r||typeof r.clicked!=='boolean')throw Error('El navegador no confirmó el resultado del envío.');
       if(r.restored)await forgetBackup(j);
@@ -276,6 +277,25 @@ export function createCoordinator({store,io}) {
     }catch(e){
       if(e.code==='PAGE_UNAVAILABLE'&&e.notStarted&&e.command==='localSend')throw e;
       await fail(j.id,'Envío incierto; no se repetirá automáticamente. El borrador queda guardado. '+e.message,true);}
+  }
+  async function steer(id,tabId){
+    const s=await store.getState(),item=find(s,id),c=s.conversations[item?.conversationId];
+    if(!item||!c||c.isNew||c.kind==='dot'||item.flow||item.link||item.files.length||item.run||item.recurrence||item.after||item.boundReply||item.notBefore>now()||c.waiting||io.captureActive?.(c.id))throw Error('Solo se puede redirigir una respuesta manual con el primer pendiente de texto libre.');
+    if(running.has(c.id))throw Error('Se está comprobando la conversación. Vuelve a intentarlo.');
+    running.add(c.id);
+    try{
+      const snap=await inspect(tabId,c);
+      if(!snap.canSteer||snap.pathId!==c.id||!snap.lastUser?.id||snap.text||snap.blocked||snap.attachments.count||snap.attachments.unsupported||mismatch(c,item,snap)||!sameConfiguration(item,snap,s.settings)||c.guardContext&&item.anchor&&item.anchor!==snap.lastUser.id)throw Error('La redirección nativa no está disponible o el borrador no está vacío.');
+      const {result:j}=await change(state=>{
+        const x=find(state,id);if(!x||x.conversationId!==c.id||x.editRevision!==item.editRevision||x.text!==item.text||state.conversations[c.id].waiting||mismatch(state.conversations[c.id],x,snap))throw Error('Cambió el pendiente.');
+        if(snap.account)x.account=snap.account;
+        markPreparing(state,id,tabId,snap,now()).attempt.steer=true;
+        state.helpers[c.id]={tabId,jobId:x.id,conversationId:c.id,url:c.url,owned:false};return x;
+      });
+      try{await sendInPlace(j,snap);}
+      catch(e){const x=find(await store.getState(),id);if(x)await fail(id,e.message,x.status==='submitting');throw e;}
+      finally{await mutateAttempt(id,x=>{if(x.status==='preparing'&&x.attempt.steer){x.status='queued';x.attempt=null;}});}
+    }finally{running.delete(c.id);}
   }
   async function prep(job,snap){
     const j=await live(job.id,'preparing');if(!j)return;
@@ -299,7 +319,7 @@ export function createCoordinator({store,io}) {
       if(snap.blocked||!snap.idleStable||snap.state!=='idle')return;
       await note(c.id,'');
       if(io.captureActive?.(c.id))return;
-      const result=await io.page(a.tabId,{cmd:'localBegin',conversationId:c.id,localId:c.localId,token:a.token,text:j.text,expectedFiles:j.files,beforeUser:a.beforeUser});
+      const result=await io.page(a.tabId,{cmd:'localBegin',account:j.account,conversationId:c.id,localId:c.localId,token:a.token,text:j.text,expectedFiles:j.files,beforeUser:a.beforeUser});
       if(!result?.ok)return;
       const saved=await saveBackup(j,result.backup);
       if(!saved.result){try{await io.page(a.tabId,{cmd:'localEnd',token:a.token,conversationId:c.id,expectedFiles:[]});}catch{}return;}
@@ -314,13 +334,13 @@ export function createCoordinator({store,io}) {
     if(stage==='write'){
       if(snap.attachments.count||snap.attachments.unsupported){await fail(j.id,'El cuadro contiene adjuntos que no pertenecen a este envío. No se han borrado.');return;}
       if(!await live(j.id,'preparing'))return;
-      await io.page(a.tabId,{cmd:'write',conversationId:c.id,expectText:snap.text,snapshot:{text:j.text,doc:j.doc}});
+      await io.page(a.tabId,{cmd:'write',account:j.account,conversationId:c.id,expectText:snap.text,snapshot:{text:j.text,doc:j.doc}});
       await mutateAttempt(j.id,x=>{x.attempt.stage=x.files.length?'upload':'ready';});return;
     }
     if(stage==='upload'){
       await mutateAttempt(j.id,x=>{x.attempt.stage='uploading';x.attempt.uploadStartedAt=now();});
       if(!await live(j.id,'preparing'))return;
-      const r=await io.sendTab(a.tabId,{channel:'cq2',type:'UPLOAD',jobId:j.id,token:a.token,conversationId:c.id,files:j.files});
+      const r=await io.sendTab(a.tabId,{channel:'cq2',type:'UPLOAD',account:j.account,jobId:j.id,token:a.token,conversationId:c.id,files:j.files});
       if(!r?.ok)await fail(j.id,r?.error||'No se pudo preparar la subida de archivos.');return;
     }
     if(stage==='uploading'){
@@ -348,12 +368,12 @@ export function createCoordinator({store,io}) {
         catch(e){await fail(j.id,'Protección de borrador: '+e.message);return;}}
       if(!await live(j.id,'preparing'))return;
       // Persist BEFORE the only potentially irreversible operation. A restart never repeats it.
-      const {result:permit}=await change(state=>{const x=find(state,j.id);if(!x||x.status!=='preparing'||state.paused||state.conversations[x.conversationId].paused||io.captureActive?.(x.conversationId))return null;return markSubmitting(state,j.id,now());});
+      const {result:permit}=await change(state=>{const x=find(state,j.id);if(!x||x.status!=='preparing'||x.attempt?.token!==a.token||state.paused||state.conversations[x.conversationId].paused||io.captureActive?.(x.conversationId))return null;return markSubmitting(state,j.id,now());});
       if(!permit)return;
       try{
         // Clearing the queue can cancel before dispatch, but cannot retract a click already dispatched.
         if(!find(await store.getState(),j.id))return;
-        const r=await io.page(a.tabId,{cmd:'send',conversationId:c.id,token:a.token,text:j.text,expectedFiles:j.files,beforeUser:a.beforeUser,model:(s.settings.preserveModel||j.flow)?j.model:null,options:j.options||[]});
+        const r=await io.page(a.tabId,{cmd:'send',account:j.account,conversationId:c.id,token:a.token,text:j.text,expectedFiles:j.files,beforeUser:a.beforeUser,model:(s.settings.preserveModel||j.flow)?j.model:null,options:j.options||[]});
         if(!r||typeof r.clicked!=='boolean')throw Error('El navegador no confirmó el resultado del clic.');
         if(!r.clicked)await mutateAttempt(j.id,x=>{if(x.status==='submitting'){x.status='preparing';x.attempt.stage='ready';delete x.attempt.clickedAt;}});
       }catch(e){await fail(j.id,'No se sabe si ChatGPT recibió el envío. No se reintentará solo. '+e.message,true);}
@@ -457,9 +477,15 @@ export function createCoordinator({store,io}) {
     if(String(c.reason||'').startsWith('Esperando al navegador:'))await note(cid,'');
     // Even a completed load may have been navigated manually. Never send into another chat.
     if(!c.isNew&&snap.pathId!==cid){await note(cid,'Esta pestaña está en otra conversación. La cola continúa al volver.');return;}
+    const identity=mismatch(c,j||c.waiting||jobs[0],snap);
+    if(identity){
+      if(j?.status==='preparing')await fail(j.id,identity);
+      else await note(cid,identity);
+      return;
+    }
     if(j&&['submitting','uncertain'].includes(j.status)){
       const withFiles=await io.page(tab.id,{cmd:'inspect',conversationId:cid,expectedFiles:j.files,receiptAfter:j.attempt?.beforeUser??null});
-      if(!withFiles||typeof withFiles!=='object'||(!c.isNew&&withFiles.pathId!==cid))return;
+      if(!withFiles||mismatch(c,j,withFiles)||typeof withFiles!=='object'||(!c.isNew&&withFiles.pathId!==cid))return;
       const confirmed=confirmedReceipt(j,withFiles);
       if(confirmed){
         const {result:sent}=await change(s=>{
@@ -481,7 +507,12 @@ export function createCoordinator({store,io}) {
     }
     if(c.waiting){
       const w=c.waiting;
-      if((w.flow||w.recurrence)&&(s.paused||c.paused))return;
+      if(snap.interrupted&&!snap.recovery){await note(cid,'Respuesta incompleta. Revisa el último turno antes de continuar.');return;}
+      if((w.flow||w.recurrence)&&(s.paused||c.paused)){
+        const finished=!!(snap.state==='idle'&&snap.idleStable&&!snap.blocked&&snap.finalId&&snap.finalId!==w.beforeFinal&&snap.lastUser?.id===w.receiptId);
+        if(!!w.finished!==finished)await change(state=>{const current=state.conversations[cid]?.waiting;if(current?.receiptId===w.receiptId)current.finished=finished;});
+        return;
+      }
       if(snap.quota){await note(cid,'Cuota agotada. Esperando a que ChatGPT retire el aviso.');return;}
       if(snap.recovery&&snap.lastUser?.id===w.receiptId){
         if(!s.settings.recovery||s.paused||c.paused||w.recovered||snap.text||snap.attachments?.count||snap.attachments?.unsupported){
@@ -492,7 +523,7 @@ export function createCoordinator({store,io}) {
           if(state.paused||lane?.paused||!state.settings.recovery||current?.receiptId!==w.receiptId||current.recovered)return false;
           current.recovered=true;return true;
         });
-        if(permit&&!io.captureActive?.(cid))await io.page(tab.id,{cmd:'recoverTurn',action:snap.recovery,beforeUser:w.receiptId,conversationId:cid});
+        if(permit&&!io.captureActive?.(cid))await io.page(tab.id,{cmd:'recoverTurn',account:c.account,action:snap.recovery,beforeUser:w.receiptId,conversationId:cid});
         return;
       }
       if(snap.state==='busy'){if(!w.sawBusy)await change(s=>{if(s.conversations[cid]?.waiting)s.conversations[cid].waiting.sawBusy=true;});return;}
@@ -507,7 +538,11 @@ export function createCoordinator({store,io}) {
         else return;
       }else if(snap.state==='idle'&&snap.idleStable&&!snap.blocked&&(w.sawBusy||(snap.finalId&&snap.finalId!==w.beforeFinal))){
         const node=w.flow?.nodes[w.flow.step-1];
-        const reply=node&&(node.yes||node.no)&&w.flow.left>1?await io.page(tab.id,{cmd:'readReply',conversationId:cid,beforeUser:w.receiptId,finalId:snap.finalId}):null;
+        const reply=node&&(node.yes||node.no)&&w.flow.left>1?await io.page(tab.id,{cmd:'readReply',account:c.account,conversationId:cid,beforeUser:w.receiptId,finalId:snap.finalId}):null;
+        if(reply){
+          const latest=await io.page(tab.id,{cmd:'inspect',conversationId:cid});
+          if(!latest?.ready||mismatch(c,w,latest)||latest.pathId!==cid||latest.state!=='idle'||latest.blocked||latest.finalId!==snap.finalId||latest.lastUser?.id!==w.receiptId)return;
+        }
         const {result:finished}=await change(state=>{
           const lane=state.conversations[cid],current=lane?.waiting;
           if(!current||current.receiptId!==w.receiptId)return false;
@@ -529,6 +564,13 @@ export function createCoordinator({store,io}) {
     const candidate=jobs[0];
     if(maintenance||maintained.has(cid)||s.paused||c.paused||c.waiting||candidate.status!=='queued'||io.captureActive?.(cid)||io.canStart?.()===false)return;
     if(candidate.notBefore>now())return;
+    if(snap.interrupted){await note(cid,'Respuesta incompleta. Revisa el último turno antes de continuar.');return;}
+    if(c.guardContext&&candidate.anchor&&candidate.anchor!==snap.lastUser?.id){
+      if(snap.lastUser?.id&&candidate.contextConflict!==snap.lastUser.id)await change(state=>{
+       const item=find(state,candidate.id);if(item?.status==='queued')item.contextConflict=snap.lastUser.id;
+      });
+      await note(cid,'Ha cambiado el último mensaje. Comprueba el contexto desde Todas las colas.');return;
+    }
     if(!readyAfter(s,candidate)){await note(cid,'Esperando a que termine la otra cola.');return;}
     if(!available(s,cid)){await note(cid,'Esperando un turno libre.');return;}
     if(snap.quota){await note(cid,'Cuota agotada. Esperando a que ChatGPT retire el aviso.');return;}
@@ -576,7 +618,7 @@ export function createCoordinator({store,io}) {
     if(!await live(candidate.id,'queued'))return;
     let resolved=candidate.text,issue='',stop='',digest;
     if(candidate.link){
-      const reply=await io.page(tab.id,{cmd:'readReply',conversationId:cid,beforeUser:snap.lastUser?.id,finalId:snap.finalId});
+      const reply=await io.page(tab.id,{cmd:'readReply',account:candidate.account||c.account||snap.account,conversationId:cid,beforeUser:snap.lastUser?.id,finalId:snap.finalId});
       try{
         resolved=resolveReply(candidate,c,snap,reply);
         if(candidate.run){
@@ -607,6 +649,8 @@ export function createCoordinator({store,io}) {
       if(x.link){
         x.boundReply={user:snap.lastUser.id,final:snap.finalId};x.text=resolved;x.doc=null;delete x.link;
       }
+      if(mismatch(s.conversations[cid],x,snap))return;
+      if(snap.account){s.conversations[cid].account??=snap.account;x.account??=snap.account;}
       markPreparing(s,x.id,tab.id,snap,now()).attempt.stage='model';if(s.helpers[cid])s.helpers[cid].jobId=x.id;
     });
   }
@@ -649,7 +693,7 @@ export function createCoordinator({store,io}) {
     }
     await Promise.all(work);
   }
-  return {cleanup:ids=>deleteUnreferenced([{files:ids.map(id=>({id}))}]),tick,clear,remove,plan,move,discard,undo,confirmDelivered,pause,resume,retry,uploadResult,change,emit,
+  return {steer,cleanup:ids=>deleteUnreferenced([{files:ids.map(id=>({id}))}]),tick,clear,remove,plan,move,discard,undo,confirmDelivered,pause,resume,retry,uploadResult,change,emit,
     // Enqueue cleanup atomically, even when an EDIT_BEGIN has not committed yet.
     abandonTabEdits:tabId=>change(s=>abandonTabEdits(s,tabId)),
     reconcileUIEdits:async runtime=>{

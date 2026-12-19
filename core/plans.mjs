@@ -48,7 +48,8 @@ export function planJob(s,p,uploaded,now=Date.now()){
   job.conversationId=target.id;job.sourceTabId=null;job.options=[];
   s.jobs.splice(s.jobs.indexOf(job),1);s.jobs.push(job);
  }
- job.model=model;job.notBefore=at;job.link=linked?{previous,condition,negative:!!p.negative}:null;
+ if(model||!creating)job.model=model;
+ job.notBefore=at;job.link=linked?{previous,condition,negative:!!p.negative}:null;
  delete job.boundReply;
  if(linked||moving)job.doc=null;
  delete s.conversations[target.id].completedAt;

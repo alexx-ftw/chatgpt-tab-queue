@@ -20,12 +20,13 @@ try {
   });
  });
  await page.reload();
+ const english=await page.evaluate(()=>document.documentElement.lang==='en');
  const first=page.locator('.cq-job').filter({hasText:'First'});
  await first.locator('.cq-file').click();
  await page.waitForFunction(()=>document.querySelector('.cq-preview')?.naturalWidth>0,null,{timeout:4000});
- await first.locator('.cq-number').click();await first.getByText('Bajar').click();
+ await first.locator('.cq-number').click();await first.getByText(english?'Move down':'Bajar').click();
  await page.waitForFunction(()=>document.querySelector('.cq-text')?.textContent==='Second');
- await first.getByRole('button',{name:'Retirar pendiente'}).click();
+ await first.getByRole('button',{name:english?'Remove pending message':'Retirar pendiente'}).click();
  await page.getByText('Deshacer',{exact:true}).click();
  await first.locator('.cq-file').click();
  await page.waitForFunction(()=>document.querySelector('.cq-preview')?.naturalWidth>0);
@@ -75,7 +76,7 @@ try {
  assert.equal((await state()).jobs.filter(j=>j.run).length,4);
  await first.locator('.batch-check').check();
  page.once('dialog',d=>d.accept('Revisar '));
- await page.locator('.batch').getByText('Añadir prefijo').click();
+ await page.locator('.batch').getByText(english?'Add prefix':'Añadir prefijo').click();
  await page.waitForFunction(()=>document.querySelector('.cq-text')&&document.body.innerText.includes('Revisar First'));
  await page.evaluate(async()=>{await CQClient.rpc('SETTINGS',{archive:true});});
  const item=(await state()).jobs.find(j=>j.text==='Revisar First');
@@ -147,6 +148,22 @@ try {
   return [snapshot.state.paused,snapshot.state.jobs.length,detected,error];
  });
  assert.deepEqual(check.slice(0,3),[true,13,true]);assert.match(check[3],/dañado/);
+ const controls=await page.evaluate(async()=>{
+  const {rpc}=CQClient,db=await import('/core/db.mjs'),{addJob}=await import('/core/model.mjs');
+  const cid='22222222-2222-4222-8222-222222222222';
+  const {result:ids}=await db.changeState(s=>['Alpha','Beta'].map(text=>addJob(s,{target:{id:cid,url:'https://chatgpt.com/c/'+cid},text,files:[]}).id));
+  await rpc('PROFILE',{action:'profile',cid,project:'Launch',guardContext:true});
+  await rpc('PROFILE',{action:'pauseAfter',cid,enabled:true});
+  const preview=await rpc('MERGE',{ids});
+  await rpc('MERGE',{ids,preview});
+  await rpc('PROFILE',{action:'snooze',cid,id:ids[0],minutes:5});
+  await chrome.storage.local.set({queueTemplates:[{name:'FindMe',text:'demo'}]});
+  const hits=await rpc('SEARCH',{query:'findme'});
+  const s=await rpc('GET_STATE'),c=s.conversations[cid],job=s.jobs.find(j=>j.id===ids[0]);
+  return [c.project,c.guardContext,c.pauseAfter,job.text,job.notBefore>Date.now(),hits[0]?.kind,s.jobs.some(j=>j.id===ids[1])];
+ });
+ assert.deepEqual(controls,['Launch',true,true,'1. Alpha\n\n2. Beta',true,'Plantilla',false]);
+ console.log('PASS profile, pause after, preview, merge, snooze, search');
  console.log('PASS studio, responsive views, automation, CSV, backup, attachment integrity');
  console.log('PASS sequences, multi-chat, batch edits, archive restoration');
  console.log('PASS planning, attachment lifecycle, copy, move, schedule, model');
