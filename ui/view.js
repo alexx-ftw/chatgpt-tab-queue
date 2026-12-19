@@ -57,6 +57,9 @@
     if (c?.reason) return 'Esperando';
     return 'Pendiente';
   }
+  function reviewBlocksResume(c,jobs){
+    return !!c?.paused&&!c.editing&&jobs.some(j=>phase(j).attention);
+  }
   function pauseAction(c,globalPaused=false,allowGlobal=false){
     if(c?.editing){
       const resume=c.editResume===false;
@@ -92,9 +95,23 @@
     .cq-edit-area{grid-column:2/-1;min-width:0}.cq-editor{display:block;width:100%;min-height:96px;max-height:45vh;resize:vertical;font:14px/1.6 var(--q-font,system-ui);background:var(--q-bg);border:1px solid var(--q-line);border-radius:12px;color:var(--q-fg);padding:10px 12px;box-sizing:border-box}
     .cq-edit-footer{display:flex;align-items:center;gap:7px;margin-top:8px;flex-wrap:wrap}.cq-edit-hint{font-size:11px;line-height:1.4;color:var(--q-muted);flex:1;min-width:130px}.cq-save{color:var(--q-bg);background:var(--q-fg)}.cq-save:hover{color:var(--q-bg);background:var(--q-fg);opacity:.86}
     .cq-job[hidden],.cq-job [hidden]{display:none!important}.cq-job[data-editing]{background:transparent}
-    @media(hover:hover) and (pointer:fine){.cq-job:not([data-attention=true]):not(:hover):not(:focus-within)>.cq-actions{opacity:0}.cq-job[data-attention=true]>.cq-actions{opacity:1}}
+    .cq-number{display:grid;place-items:center;background:var(--q-soft);color:var(--q-fg);border-radius:7px;min-width:21px;height:21px;padding:0;font-size:11px;font-weight:600}
+    .cq-job{grid-template-columns:22px minmax(0,1fr) auto;gap:10px}
+    .cq-actions{flex-wrap:wrap;justify-content:flex-end;max-width:128px}
+    .cq-phase{font-size:12px;width:fit-content}.cq-phase>span:first-child{display:flex}
+    .cq-job[data-attention=true] .cq-number,.cq-job[data-attention=true] .cq-reason{color:var(--q-warning);background:color-mix(in srgb,var(--q-warning) 10%,transparent)}
+    .cq-reason{padding:7px 10px;border-radius:8px}
+    .cq-review{margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+    .cq-review button{color:var(--q-fg);background:var(--q-soft);border:1px solid var(--q-line);font-weight:550}
+    .cq-review svg{flex-shrink:0}.cq-review button:hover{border-color:var(--q-muted)}
+    .cq-text[data-folded=true]{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+    .cq-expand{padding:3px 0;background:none;color:var(--q-muted);font-size:12px;min-height:26px;text-decoration:underline;text-underline-offset:3px}
+    .cq-expand:hover{background:none;color:var(--q-fg)}
+    .cq-actions button[data-icon=remove]:hover{color:var(--q-danger,#d75a56)}
+    .cq-file{background:var(--q-soft);border-radius:9px}
+    @container (max-width:440px){.cq-job{grid-template-columns:21px minmax(0,1fr);gap:4px 8px}.cq-actions{grid-column:2;justify-self:end}}
     @media(hover:none),(pointer:coarse){.cq-icon-button{width:36px;height:36px}.cq-actions{opacity:1}}
-    @media(max-width:440px){.cq-job{grid-template-columns:16px minmax(0,1fr);gap:6px 8px}.cq-actions{grid-column:2;justify-self:end;opacity:1!important}.cq-edit-area{grid-column:2}.cq-file{font-size:11px}.cq-text{font-size:13px}.cq-icon-button{width:34px;height:34px}}
+    @media(max-width:440px){.cq-job{grid-template-columns:21px minmax(0,1fr);gap:6px 8px}.cq-actions{grid-column:2;justify-self:end;opacity:1!important}.cq-edit-area{grid-column:2}.cq-file{font-size:11px}.cq-text{font-size:13px}.cq-icon-button{width:34px;height:34px}}
     @media(prefers-reduced-motion:reduce){.cq-icon-button,.cq-button{transition:none}}
   `;
   function style() { return el('style',css); }
@@ -103,6 +120,11 @@
     const drafts=options.drafts || new Map(), views=new Map();let live=true;
     const alive=()=>live&&isAlive();
     const fullJob=id=>rpc('GET_JOB',{id});
+    function measure(message){
+      if(!alive()||!message.clientWidth||message.dataset.folded!=='true')return;
+      message.nextElementSibling.hidden=message.scrollHeight<=message.clientHeight+1;
+    }
+    const resize=new ResizeObserver(entries=>{for(const entry of entries)measure(entry.target);});
     function make(job) {
       const node=el('article',undefined,'job cq-job');node.dataset.jobId=job.id;
       const number=el('span','','number cq-number'),body=el('div',undefined,'cq-body'),read=el('div'),message=el('div','','text cq-text'),files=el('div',undefined,'files cq-files');
@@ -132,7 +154,21 @@
       v.retry=act('Reintentar pendiente',async()=>{if(confirm('Comprueba que no se haya enviado y revisa el borrador antes de reactivar este pendiente. ¿Continuar?')){await rpc('RETRY',{id:v.job.id});await refresh();}},'retry');
       v.remove=act('Retirar pendiente',async()=>{if(['submitting','uncertain'].includes(v.job.status)&&!confirm('Este mensaje puede haberse enviado ya. ¿Retirarlo solo de la cola, sin borrarlo de ChatGPT?'))return;await rpc('REMOVE',{id:v.job.id});await refresh();},'remove');
       v.delivered=act('Ya está enviado',async()=>{if(v.job.status!=='uncertain')return;if(confirm('Confirma solo si ves este mensaje completo (incluidas sus selecciones y archivos) en el chat y su respuesta ya ha terminado. Se retirará este pendiente sin volver a enviarlo. ¿Confirmar?')){await rpc('CONFIRM_DELIVERED',{id:v.job.id});await refresh();}},'check');
-      actions.append(v.copy,v.edit,v.retry,v.delivered,v.remove);
+      actions.append(v.copy,v.edit,v.remove);
+      const review=el('div',undefined,'cq-review');
+      for(const [control,label] of [[v.retry,'Reintentar'],[v.delivered,'Ya está enviado']]){
+        control.className='cq-button';control.append(el('span',label));review.append(control);
+      }
+      read.append(review);v.review=review;
+      v.expand=act('Ver más',async()=>{
+        if(v.job.truncated&&!v.expanded){
+          const full=await fullJob(v.job.id);
+          if(!alive()||!v.job.truncated||!full.text.startsWith(v.job.text))return;
+          text(message,full.text);
+        }
+        v.expanded=!v.expanded;fold(v);
+      });
+      v.expand.classList.add('cq-expand');message.after(v.expand);resize.observe(message);
       return v;
     }
     function endEdit(v,d) {
@@ -171,16 +207,31 @@
       input.addEventListener('keydown',e=>{if(e.isComposing)return;if(e.key==='Escape'){e.preventDefault();e.stopPropagation();cancel.click();}else if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();e.stopPropagation();if(!save.disabled)save.click();}});
       if(focus)input.focus({preventScroll:true});
     }
+    function fold(v){
+      const label=v.expanded?'Ver menos':'Ver más';
+      v.message.dataset.folded=String(!v.expanded);
+      if(!v.expanded)requestAnimationFrame(()=>measure(v.message));
+      text(v.expand,label);v.expand.title=label;v.expand.setAttribute('aria-label',label);
+      v.expand.setAttribute('aria-expanded',String(!!v.expanded));
+    }
     function updateView(v,job,index,ctx) {
       v.job=job;if(!v.missing)v.position=index;text(v.number,v.missing?'·':String(index+1));v.node.setAttribute('aria-label',v.missing?'Edición conservada':'Mensaje '+(index+1));
       const p=phase(job,ctx.paused);v.node.dataset.attention=String(p.attention);
       if(v.phaseIconName!==p.symbol){v.phaseIcon.replaceChildren(icon(p.symbol));v.phaseIconName=p.symbol;}
       text(v.phaseLabel,p.label);v.phaseNode.dataset.attention=String(p.attention);
       v.phaseNode.hidden=compact&&job.status==='queued';
-      text(v.message,job.text||'(Solo adjuntos)');text(v.reason,job.reason||'');v.reason.hidden=!job.reason;
+      const value=job.text||'(Solo adjuntos)';
+      if(v.preview!==value||v.truncated!==job.truncated){
+        v.preview=value;v.truncated=job.truncated;v.expanded=false;text(v.message,value);
+        v.expand.hidden=true;
+        fold(v);
+      }
+      const reason=job.reason||(job.status==='uncertain'?'Comprueba el historial antes de confirmar el envío.':p.attention?'Revisa el borrador y comprueba si el mensaje ya se envió antes de reintentar.':'');
+      text(v.reason,reason);v.reason.hidden=!reason;
       const fileSig=JSON.stringify(job.files||[]);
       if(fileSig!==v.fileSig){v.fileSig=fileSig;v.files.replaceChildren();for(const f of job.files||[]){const chip=el('span',undefined,'file cq-file');chip.title=f.name;chip.append(icon(String(f.type).startsWith('image/')?'image':'file'),el('span',f.name,'cq-file-name'),el('span',globalThis.CQClient.prettySize(f.size),'cq-file-size'));v.files.append(chip);}}
       v.files.hidden=!job.files?.length;v.edit.hidden=!['queued','held','error'].includes(job.status);v.retry.hidden=!['held','error'].includes(job.status);v.delivered.hidden=job.status!=='uncertain'||v.missing||String(job.conversationId||'').startsWith('draft:');
+      v.review.hidden=v.retry.hidden&&v.delivered.hidden;
       if(drafts.has(job.id)){beginEdit(v,false);if(v.save){v.save.disabled=v.saving||v.missing||!['queued','held','error'].includes(job.status);if(v.missing)text(v.hint,'Ya no está en cola. Tu edición se conserva para copiarla.');}}
     }
     return {
@@ -189,13 +240,13 @@
         for(const [id,d] of drafts)if(!present.has(id))shown.splice(Math.min(views.get(id)?.position??shown.length,shown.length),0,d.job);
         const nodes=[];
         for(const [index,j] of shown.entries()) {let v=views.get(j.id);if(!v){v=make(j);views.set(j.id,v);}v.missing=!present.has(j.id);updateView(v,j,ctx.positions?.get(j.id)??index,ctx);nodes.push(v.node);}
-        for(const [id,v] of views)if(!nodes.includes(v.node)){v.node.remove();views.delete(id);}
+        for(const [id,v] of views)if(!nodes.includes(v.node)){resize.unobserve(v.message);v.node.remove();views.delete(id);}
         sync(container,nodes);
       },
       get editing(){return drafts.size>0;},get editingIds(){return new Set(drafts.keys());},
       discardEdits(){for(const v of views.values()){const d=drafts.get(v.job.id);if(d?.editToken)editLeases.delete(d.editToken);drafts.delete(v.job.id);v.form?.remove();v.form=null;delete v.node.dataset.editing;v.read.hidden=false;v.actions.hidden=false;}onEditing(false);},
-      dispose(){live=false;views.clear();}
+      dispose(){live=false;resize.disconnect();views.clear();}
     };
   }
-  globalThis.CQView = {el,text,icon,setIcon,button,sync,phase,queueStatus,pauseAction,groups,css,style,createJobList};
+  globalThis.CQView = {el,text,icon,setIcon,button,sync,phase,queueStatus,pauseAction,reviewBlocksResume,groups,css,style,createJobList};
 })();

@@ -36,6 +36,30 @@ async function setup(mode='manager',options={}){
 async function run(name,fn,mode='manager'){let s;try{s=await setup(mode);await fn(s);results.push({name,passed:true});}catch(e){results.push({name,passed:false,error:e.message});}finally{await s?.close();}console.log(JSON.stringify(results.at(-1)));}
 const sleep=page=>page.waitForTimeout(260);
 try{
+ await run('panel: collapse persists through refresh without pausing or clearing',async({page})=>{
+  const panel=page.locator('#cq2-panel');
+  await panel.getByRole('button',{name:'Plegar cola'}).click();
+  await page.evaluate('__changed()');await sleep(page);
+  assert.equal(await panel.locator('.job:visible').count(),0);
+  assert.equal(await page.evaluate('__state.paused||Object.values(__state.conversations)[0].paused'),false);
+  await panel.getByRole('button',{name:'Desplegar cola'}).click();
+  assert.equal(await panel.locator('.job:visible').count(),2);
+ },'panel');
+ await run('manager: review action visible beside error and blocked resume explained',async({page})=>{
+  const group=page.locator('.conversation').last();
+  assert.equal(await group.locator('.cq-review button:visible').innerText(),'Reintentar');
+  assert.equal(await group.getByRole('button',{name:'Reanudar esta cola'}).isDisabled(),true);
+  assert.match(await group.locator('.conversation-note').innerText(),/mensajes marcados/);
+ });
+ for(const mode of ['manager','panel'])await run(mode+': long previews keep expansion on refresh',async({page})=>{
+  await page.evaluate('__state.jobs[0].text="Texto largo ".repeat(100);__changed()');await sleep(page);
+  const row=page.locator('.job').first();
+  await row.getByRole('button',{name:'Ver más'}).click();
+  await page.evaluate('__changed()');await sleep(page);
+  assert.equal(await row.locator('.cq-text').getAttribute('data-folded'),'false');
+  await row.getByRole('button',{name:'Ver menos'}).click();
+  assert.equal(await row.locator('.cq-text').getAttribute('data-folded'),'true');
+ },mode);
  await run('manager: search text and accented conversation title',async({page})=>{const q=page.getByRole('searchbox');await q.fill('revision');await sleep(page);assert.equal(await page.locator('.conversation:visible .job').count(),1);await q.fill('recomendada');await sleep(page);assert.equal(await page.locator('.conversation:visible .job').count(),1);await q.press('Escape');assert.equal(await q.inputValue(),'');});
  await run('manager: button filters do not change the actual queue',async({page})=>{await page.getByRole('button',{name:/^En pausa/}).click();assert.equal(await page.locator('.conversation:visible .job:visible').count(),1);await page.getByRole('button',{name:/^Revisar/}).click();assert.equal(await page.locator('.conversation:visible .job:visible').count(),1);assert.equal(await page.evaluate('__state.jobs.length'),3);});
  await run('manager: no matches is not an empty queue',async({page})=>{await page.getByRole('searchbox').fill('zzzznotfound');assert.match(await page.locator('#queues').innerText(),/Sin coincidencias/);assert.equal(await page.evaluate('__state.jobs.length'),3);});
