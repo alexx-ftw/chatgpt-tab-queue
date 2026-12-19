@@ -42,3 +42,21 @@ button,.button-link{font:13px/1.35 var(--q-font);display:inline-flex;align-items
 #activity-list time{color:var(--muted);font-size:12px}
 #shortcut{padding:8px 12px;border:1px solid var(--line);background:var(--soft);color:var(--fg);border-radius:9px}
 .global-controls{max-width:100%}
+#new-plan,#plan-submit{background:var(--tint);color:var(--accent);border-color:transparent;font-weight:600}
+#planner{width:min(590px,94vw);max-height:90vh;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:20px;box-shadow:0 20px 70px #0003;padding:clamp(14px,3vw,24px)}
+#planner::backdrop{background:#0007;backdrop-filter:blur(3px)}
+#plan-form,#plan-form label{display:grid;gap:12px;min-width:0}
+#plan-form label{gap:5px;font-size:12px;font-weight:550}
+#plan-form :is(input,textarea,select){max-width:100%;width:100%;min-width:0;border:1px solid var(--line);color:var(--fg);background:var(--bg);font:14px/1.45 system-ui;padding:9px;border-radius:10px}
+.plan-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.plan-actions,.plan-row,#plan-files{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+#plan-files{justify-content:flex-start}#plan-files button{max-width:100%;overflow-wrap:anywhere}
+#plan-form .plan-row select{flex:1;min-width:110px}
+#plan-form small,#plan-form details{font-size:12px;color:var(--muted)}
+#plan-form summary{cursor:pointer;color:var(--fg);font-size:14px;margin-bottom:8px}
+#insert-reply{margin:8px 8px 4px 0}
+#plan-error{color:var(--warning);overflow-wrap:anywhere}#plan-error:empty,#plan-files:empty{display:none}
+#compat-result{white-space:pre-line}
+#stats{color:var(--accent);margin-top:8px}
+.cq-job .cq-plan{float:right;color:var(--accent);min-height:26px;font-size:12px;margin:2px 0 2px 8px;padding:4px 8px}
+@media(max-width:540px){.plan-grid{grid-template-columns:minmax(0,1fr)}.cq-job .cq-plan{float:none;margin-left:0}}

@@ -1,3 +1,4 @@
+import {planJob,resolveReply} from './plans.mjs';
 import {beginQueueEdit,endQueueEdit,hasEdits,retainPause,abandonTabEdits,abandonOwnerEdits,uiEditOwners,missingUIEditOwners,acknowledgeQueueEdit,EDIT_REASON} from './editing.mjs';
 import {canonical,addJob,markPreparing,markSubmitting,acknowledge,confirmedReceipt,confirmDelivered as confirmDeliveredState,ACK_TIMEOUT_REASON,reconcileWait,clearQueue,targetFromURL,migrateState} from './model.mjs';
 
@@ -73,6 +74,11 @@ export function createCoordinator({store,io}) {
     try{await io.sendTab(job.attempt.tabId,{channel:'cq2',type:'CANCEL_UPLOAD',token:job.attempt.token});}catch{}
     await endGuards(job);
   }
+  async function plan(p,uploaded){
+    const {result}=await change(s=>planJob(s,p,uploaded,now()));
+    await deleteUnreferenced([{files:result.removed}]);
+    return result.id;
+  }
   async function move(id,to,priority=false){
     return (await change(s=>{
       const j=find(s,id),cid=j?.conversationId,c=s.conversations[cid];
@@ -82,6 +88,7 @@ export function createCoordinator({store,io}) {
       if(dest<0||lane.slice(Math.min(from,dest),Math.max(from,dest)+1).some(x=>x.status!=='queued'))
         throw Error('Solo puedes mover pendientes del mismo chat sin cruzar un envío o revisión.');
       if(priority&&(s.paused||c.paused))throw Error('Reanuda la cola antes de enviar o cambia el orden con las flechas.');
+      if(priority&&j.notBefore>now())throw Error('Modifica la fecha en Planificar antes de adelantar el envío.');
       lane.splice(from,1);lane.splice(dest,0,j);
       let i=0;s.jobs=s.jobs.map(x=>x.conversationId===cid?lane[i++]:x);
       c.nextCheckAt=0;return true;
@@ -188,7 +195,8 @@ export function createCoordinator({store,io}) {
     tabs.sort((a,b)=>Number(b.id===job?.sourceTabId)-Number(a.id===job?.sourceTabId));
     let tab=tabs.find(t=>!t.discarded&&!t.frozen&&t.status!=='loading')||tabs[0];
     if(c.kind==='dot'){tab=null;for(const t of tabs){if(await liveDotDestination(t,c)){tab=t;break;}}}
-    if(!tab&&!c.isNew&&c.kind!=='dot'&&io.ensureBackground)tab=await io.ensureBackground(c,job);
+    if((!tab||((tab.frozen||tab.discarded)&&(await store.getState()).settings.unattended))&&!c.isNew&&c.kind!=='dot'&&io.ensureBackground)
+      tab=await io.ensureBackground(c,job)||tab;
     if(!tab){await note(c.id,c.kind==='dot'?'La cola del dot espera a que esté abierta la misma vista o el mismo hilo Replies. No se abrirá ni cambiará ninguna pestaña.':'Mantén abierta una página de ChatGPT para continuar. No se abrirán pestañas ni se cambiará tu conversación.');return null;}
     const h={tabId:tab.id,conversationId:c.id,jobId:null,url:c.url,owned:false,internal:!!tab.cqFrame};
     await change(s=>{s.helpers[c.id]=h;});
@@ -215,7 +223,7 @@ export function createCoordinator({store,io}) {
   }
   async function guardVisibleEditors(j){
     if(!String(j.attempt?.tabId).startsWith('frame:'))return true;
-    const tabs=(await io.listTabs()).filter(t=>tabMatches(t,{id:j.conversationId,isNew:false},j));
+    const tabs=(await io.listTabs()).filter(t=>!t.discarded&&!t.frozen&&tabMatches(t,{id:j.conversationId,isNew:false},j));
     for(const tab of tabs){
       const snap=await io.page(tab.id,{cmd:'inspect',conversationId:j.conversationId});
       if(!snap?.ready||snap.pathId!==j.conversationId)continue;
@@ -250,16 +258,23 @@ export function createCoordinator({store,io}) {
       if(r.restored)await forgetBackup(j);
       if(!r.clicked){await mutateAttempt(j.id,x=>{x.status=r.restored?'queued':'error';x.reason=r.reason||'';if(r.restored)x.attempt=null;else{x.reason=[r.reason,'Revisa el borrador conservado en Todas las colas.'].filter(Boolean).join(' ');}});}
       else if(!r.restored){await note(j.conversationId,'El mensaje se ha enviado; hay una copia del borrador para recuperar en Todas las colas.');}
-    }catch(e){await fail(j.id,'Envío incierto; no se repetirá automáticamente. El borrador queda guardado. '+e.message,true);}
+    }catch(e){
+      if(e.code==='PAGE_UNAVAILABLE'&&e.notStarted&&e.command==='localSend')throw e;
+      await fail(j.id,'Envío incierto; no se repetirá automáticamente. El borrador queda guardado. '+e.message,true);}
   }
   async function prep(job,snap){
     const j=await live(job.id,'preparing');if(!j)return;
     const a=j.attempt,s=await store.getState(),c=s.conversations[j.conversationId];
+    if(snap.blocked==='Sin conexión'&&(a.stage||'model')==='model'&&!a.localBackup){
+      if(now()-a.startedAt>30000)await mutateAttempt(j.id,x=>{if(x.status==='preparing'&&x.attempt.token===a.token)x.attempt.startedAt=now();});
+      await note(c.id,snap.blocked);return;
+    }
     if(now()-a.startedAt>s.settings.uploadMs+60000){await fail(j.id,'Tiempo de preparación agotado. El mensaje y sus archivos siguen guardados.');return;}
     if(!snap.ready)return;
     if(!await guardVisibleEditors(j))return;
     if((!c.isNew&&snap.pathId!==c.id)||(c.isNew&&(snap.pathId||(c.localId&&snap.localId!==c.localId)))){await fail(j.id,'La pestaña cambió de conversación. No se ha enviado nada.');return;}
     if((snap.lastUser?.id||null)!==a.beforeUser){await fail(j.id,'Ha aparecido otro mensaje durante la preparación. Revisa el chat antes de reintentar.');return;}
+    if(j.boundReply&&j.boundReply.final!==snap.finalId){await fail(j.id,'Cambió la respuesta enlazada. Comprueba el chat.');return;}
     const stage=a.stage||'model';
     if(stage==='model'){
       if(io.captureActive?.(c.id))return;
@@ -330,6 +345,7 @@ export function createCoordinator({store,io}) {
     if(!c)return;
     let jobs=s.jobs.filter(j=>j.conversationId===cid),h=s.helpers[cid];
     let j=jobs.find(x=>x.id===h?.jobId)||jobs.find(x=>['preparing','submitting','uncertain'].includes(x.status));
+    if(!j&&!c.waiting&&jobs[0]?.notBefore>now())return;
     if(io.captureActive?.(cid)&&!['submitting','uncertain'].includes(j?.status))return;
     let tab=null;
     // A cached frame must not win over a conversation the user has reopened.
@@ -361,6 +377,13 @@ export function createCoordinator({store,io}) {
     }
     if(h){
       if(!tab)try{tab=await io.getTab(h.tabId);}catch{}
+      if(s.settings.unattended&&(tab?.discarded||tab?.frozen)&&!j&&!c.isNew&&c.kind!=='dot'&&io.ensureBackground){
+        const replacement=await io.ensureBackground(c,jobs[0]);
+        if(replacement){
+          tab=replacement;h={tabId:tab.id,conversationId:cid,internal:true,jobId:null,url:c.url,owned:false};
+          await change(state=>{state.helpers[cid]=h;});
+        }
+      }
       // Dots reuse the URL across main/Replies. Revalidate the live scope before
       // keeping a cached helper; another already-open tab may own the right thread.
       if(tab&&!await liveDotDestination(tab,c))tab=null;
@@ -448,6 +471,7 @@ export function createCoordinator({store,io}) {
     }
     const candidate=jobs[0];
     if(maintenance||maintained.has(cid)||s.paused||c.paused||c.waiting||candidate.status!=='queued'||io.captureActive?.(cid)||io.canStart?.()===false)return;
+    if(candidate.notBefore>now())return;
     if(snap.oldUserscript){await fail(candidate.id,'Desactiva el userscript anterior y recarga ChatGPT.');return;}
     // Fresh internal contexts do not necessarily inherit the saved reasoning effort
     // or tool choice. Synchronize only the internal composer, never the user's one.
@@ -483,13 +507,26 @@ export function createCoordinator({store,io}) {
     }
     if(snap.blocked){await note(cid,snap.blocked);return;}
     if(c.kind==='dot'&&snap.state==='unknown'){await note(cid,'Esperando un estado de actividad verificable del dot. La cola no interpreta un indicador apagado como fin de respuesta.');return;}
+    if(snap.state==='unknown'){await note(cid,'No se reconoce el estado del editor. Abre Ajustes y herramientas y comprueba la compatibilidad.');return;}
     if(!snap.idleStable||snap.state!=='idle'||io.busyHint?.(cid))return;
     if(tab.cqFrame&&(!snap.lastUser?.id||!snap.finalId)){await note(cid,'Esperando a cargar el último turno terminado en la vista interna.');return;}
     if(snap.attachments.count||snap.attachments.unsupported){await note(cid,'Se conservan los adjuntos y el contexto de tu borrador. La cola espera a que los envíes o retires.');return;}
     if(!sameConfiguration(candidate,snap,s.settings)){await note(cid,'El modelo o las herramientas cambiaron desde que se encoló el mensaje. No se modificarán tus controles automáticamente.');return;}
     if(!await live(candidate.id,'queued'))return;
+    let resolved=candidate.text,issue='';
+    if(candidate.link){
+      const reply=await io.page(tab.id,{cmd:'readReply',conversationId:cid,beforeUser:snap.lastUser?.id,finalId:snap.finalId});
+      try{resolved=resolveReply(candidate,c,snap,reply);}catch(e){issue=e.message;}
+    }
+    if(candidate.boundReply&&(candidate.boundReply.user!==snap.lastUser?.id||candidate.boundReply.final!==snap.finalId))issue='La respuesta vinculada ha cambiado. Revisa el mensaje.';
+
     await change(s=>{
       const x=find(s,candidate.id);if(!x||x.status!=='queued'||s.paused||s.conversations[cid]?.paused||io.captureActive?.(cid))return;
+      if(x.conversationId!==cid||s.jobs.find(k=>k.conversationId===cid)!==x||x.editRevision!==candidate.editRevision||x.notBefore>now())return;
+      if(issue){x.planBlocked=true;x.status='error';x.reason=issue;s.conversations[cid].paused=true;s.conversations[cid].reason=issue;return;}
+      if(x.link){
+        x.boundReply={user:snap.lastUser.id,final:snap.finalId};x.text=resolved;x.doc=null;delete x.link;
+      }
       markPreparing(s,x.id,tab.id,snap,now()).attempt.stage='model';if(s.helpers[cid])s.helpers[cid].jobId=x.id;
     });
   }
@@ -530,7 +567,7 @@ export function createCoordinator({store,io}) {
     }
     await Promise.all(work);
   }
-  return {tick,clear,remove,move,discard,undo,confirmDelivered,pause,resume,retry,uploadResult,change,emit,
+  return {tick,clear,remove,plan,move,discard,undo,confirmDelivered,pause,resume,retry,uploadResult,change,emit,
     // Enqueue cleanup atomically, even when an EDIT_BEGIN has not committed yet.
     abandonTabEdits:tabId=>change(s=>abandonTabEdits(s,tabId)),
     reconcileUIEdits:async runtime=>{

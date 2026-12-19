@@ -12,7 +12,7 @@
     try {state=await rpc('GET_STATE');render();}catch(e){report(e);}
     finally {loading=false;if(again){again=false;queueMicrotask(load);}}
   }
-  const editing=()=>[...views.values()].some(v=>v.list.editing);
+  const editing=()=>$('planner').open||[...views.values()].some(v=>v.list.editing);
   const activity=()=>rpc('UI_ACTIVITY',{editing:editing()}).catch(()=>{});
   const action=(label,fn,icon)=>V.button(label,fn,icon,report);
   async function refresh(){await load();activity();}
@@ -28,13 +28,15 @@
       const count=state.jobs.filter(j=>j.conversationId===c.id).length;if(!count)return;
       if(confirm(`¿Vaciar los ${count} pendientes de esta conversación y sus archivos locales? La respuesta en curso y el historial no se eliminan.`)){await rpc('CLEAR_CHAT',{conversationId:c.id});view.list.discardEdits();await refresh();}
     },'trash');view.clear=clear;controls.append(open,pause,clear);
-    view.list=V.createJobList(jobs,{rpc,notify:notice,refresh,onEditing:activity});
+    view.list=V.createJobList(jobs,{plan:job=>CQPlanner.open(state,job),rpc,notify:notice,refresh,onEditing:activity});
     return view;
   }
   const empty=V.el('section',undefined,'empty'),emptyHeading=V.el('h2'),emptyText=V.el('p'),reset=action('Limpiar filtros',()=>{$('search').value='';mode='all';render();});
   empty.append(V.icon('queue'),emptyHeading,emptyText,reset);
   function render(){
     if(!state)return;
+    $('new-plan').disabled=false;
+    for(const k of ['notifications','unattended'])$(k).checked=!!state.settings[k];
     const count=state.jobs.length,totalGroups=new Set(state.jobs.map(j=>j.conversationId)).size;
     const shortcut=state.settings.shortcut||'Tab';
     if(document.activeElement!==$('shortcut'))$('shortcut').value=shortcut;
@@ -56,6 +58,11 @@
       V.text(v.title,c.title||'Conversación');
       const filtered=g.jobs.length!==g.all.length;
       V.text(v.sub,`${filtered?`${g.jobs.length} de ${g.all.length}`:g.all.length} pendiente${g.all.length===1?'':'s'} · ${V.queueStatus(c,g.all,{paused:state.paused})}`);
+      const samples=(c.responseTimes||[]).filter(n=>n>0&&n<86400000).sort((a,b)=>a-b);
+      if(samples.length>=3&&!c.paused&&!state.paused&&g.all.every(j=>j.status==='queued'&&!j.link&&!j.notBefore)){
+        const estimate=samples[Math.floor(samples.length/2)]*(g.all.length+Number(!!c.waiting));
+        V.text(v.sub,v.sub.textContent+' · ≈ '+Math.ceil(estimate/60000)+' min hasta terminar');
+      }
       const pause=V.pauseAction(c);v.pause.title=pause.label;v.pause.setAttribute('aria-label',pause.label);V.setIcon(v.pause,pause.icon);v.pause.disabled=V.reviewBlocksResume(c,g.all);
       if(v.pause.disabled)v.pause.title='Revisa los mensajes marcados antes de reanudar';
       v.clear.disabled=!g.all.length;
@@ -84,6 +91,9 @@
   function renderActivity(){
     const items=[...(state.history||[]).map(h=>({...h,at:h.sentAt,status:'sent'})),...(state.failures||[])]
       .sort((a,b)=>b.at-a.at).slice(0,100);
+    const durations=Object.values(state.conversations).flatMap(c=>c.responseTimes||[]).filter(n=>n>0&&n<86400000).sort((a,b)=>a-b);
+    const total=status=>items.filter(h=>h.status===status).length;
+    V.text($('stats'),total('sent')+' enviados · '+total('error')+' fallidos · '+total('uncertain')+' sin confirmar'+(durations.length?' · Mediana de respuesta '+Math.round(durations[Math.floor(durations.length/2)]/1000)+' s':''));
     const rows=items.map(h=>{
       const row=V.el('li'),date=new Date(h.at);
       const status=h.status==='sent'?(h.confirmation==='manual'?'Confirmado manualmente':'Enviado'):h.status==='uncertain'?'Sin confirmar':'Fallido';
@@ -119,6 +129,18 @@
     try{await navigator.clipboard.writeText(content);$('diagnostic-output').hidden=true;notice('Diagnóstico copiado. No incluye mensajes, borradores ni nombres de archivos.');}
     catch{$('diagnostic-output').value=content;$('diagnostic-output').hidden=false;$('diagnostic-output').focus();$('diagnostic-output').select();notice('Selecciona y copia el diagnóstico mostrado.');}
   }));
+  $('new-plan').onclick=()=>CQPlanner.open(state).catch(report);
+  $('compat').onclick=()=>runButton($('compat'),async()=>{
+    const result=await rpc('COMPATIBILITY');
+    V.text($('compat-result'),result.length?result.map((r,i)=>(i+1)+'. '+r).join('\n'):'Abre ChatGPT para comprobar el editor.');
+  });
+  for(const key of ['notifications','unattended'])$(key).onchange=async()=>{
+    const checked=$(key).checked;
+    try{
+      if(key==='notifications'&&checked&&!await chrome.permissions.request({permissions:['notifications']}))throw Error('Permiso de notificaciones no concedido.');
+      await rpc('SETTINGS',{[key]:checked});await load();
+    }catch(e){report(e);$(key).checked=!checked;}
+  };
   $('preserve').addEventListener('change',()=>rpc('SETTINGS',{preserveModel:$('preserve').checked}).catch(e=>{report(e);load();}));
   async function updateInfo(){const i=await rpc('UPDATE_INFO');V.text($('version'),'v'+i.version);V.text($('update-status'),i.pending?`Versión ${i.pending} descargada. Se aplicará cuando termine el envío o la edición.`:updateMessage||'El navegador gestiona las actualizaciones del paquete firmado.');}
   $('check-update').addEventListener('click',()=>runButton($('check-update'),async()=>{const r=await rpc('CHECK_UPDATE');updateMessage=r.status==='update_available'?'Actualización descargada. Se aplicará cuando sea seguro.':r.status==='throttled'?'El navegador ya lo ha comprobado recientemente. Espera antes de volver a intentarlo.':'No hay una versión nueva disponible.';await updateInfo();}));

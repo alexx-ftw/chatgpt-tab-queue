@@ -21,3 +21,15 @@ test('new markers do not override the lack of a usable composer',()=>{const s=do
 test('accepted prompt ID remains distinct even when search IDs disappear',()=>{const p=prompt('first','one').replace('data-chatgpt-search-message-ids="first"','');const x=page(turn(p+prompt('second','two')+final('answer')));const r=x.page({cmd:'inspect',receiptAfter:'first'});assert.equal(r.receiptAnchorFound,true);assert.equal(r.submittedUser.id,'second');assert.equal(r.finalId,'answer');});
 test('conflicting explicit accepted prompt ID does not confirm the grouped turn',()=>{const p=prompt('first','one').replace('data-accepted-prompt-id="first"','data-accepted-prompt-id="other"');const r=page(turn(p+final('answer'))).page();assert.equal(r.lastUser.id,null);assert.equal(r.finalId,null);assert.notEqual(r.state,'idle');});
 test('a final response cannot share the same identity as the last user prompt',()=>{const r=page(turn(prompt('one','hello')+final('one'))).page();assert.equal(r.finalId,null);assert.notEqual(r.state,'idle');});
+test('readReply requires a matching, completed final and its user prompt',()=>{
+ const x=page(turn(prompt('one','hello')+final('answer')));
+ const args={cmd:'readReply',conversationId:A,beforeUser:'one',finalId:'answer'};
+ assert.equal(x.page(args)?.text,'Completed answer');
+ assert.equal(x.page({...args,beforeUser:'two'}),null);
+ assert.equal(page(turn(prompt('one','hello')+final('answer'),'working')).page(args),null);
+});
+test('alternate composer selectors require a unique send control',()=>{
+ const x=dom('<html><body><main><form data-thread-find-composer="" data-composer-placement="thread"><div contenteditable="true" data-testid="prompt-textarea" role="textbox"><p>hello</p></div><button aria-label="Enviar mensaje"></button><button aria-label="Send"></button></form></main></body></html>');
+ assert.equal(x.page().ready,true);
+ assert.equal(x.page().sendEnabled,false);assert.match(x.page().blocked,/varios botones/);
+});

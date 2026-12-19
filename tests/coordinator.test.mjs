@@ -272,3 +272,61 @@ test('expiry and explicit clear release undo files without resurrection',async()
   assert.equal(f.files.has(id),false);await assert.rejects(f.c.undo(j.id));
  }
 });
+
+test('schedule blocks only its chat and cannot be bypassed by priority',async()=>{
+ const f=fixture(),j=f.add(A);j.notBefore=100000;f.add(B);
+ await assert.rejects(f.c.move(j.id,null,true));
+ await steps(f);assert.deepEqual(f.s.jobs.map(x=>x.id),[j.id]);
+ for(let i=0;i<30;i++)f.advance();
+ await steps(f);assert.equal(f.s.jobs.length,0);
+});
+test('linked response is scoped and inserted literally only once',async()=>{
+ const f=fixture(),j=f.add(A,'Review {{respuesta}}');
+ j.link={previous:'parent',condition:'ready',negative:false};
+ f.s.conversations[A].lastDelivery={jobId:'parent',receiptId:'old'};
+ const page=f.io.page;
+ f.io.page=(id,args)=>args.cmd==='readReply'?{id:'old-answer',text:'READY $&'}:page(id,args);
+ await steps(f);assert.equal(f.pages.get(4).lastUser.text,'Review READY $&');
+ assert.equal(f.calls.filter(x=>x[2]==='localSend').length,1);
+});
+for(const other of [true,false])test('pending condition fails closed '+(other?'on manual intervention':'on mismatch'),async()=>{
+ const f=fixture(),j=f.add(A,'Follow up');
+ j.link={previous:'parent',condition:'yes',negative:false};
+ f.s.conversations[A].lastDelivery={jobId:'parent',receiptId:other?'different':'old'};
+ const page=f.io.page;
+ f.io.page=(id,args)=>args.cmd==='readReply'?{id:'old-answer',text:other?'yes':'no'}:page(id,args);
+ await steps(f);assert.equal(f.s.jobs[0].status,'error');assert.equal(f.s.conversations[A].paused,true);
+ assert.equal(f.calls.some(x=>x[2]==='localSend'),false);
+});
+test('expired, explicitly unexecuted local send recovers without duplication',async()=>{
+ const f=fixture();f.add();let expired=false;
+ const page=f.io.page;
+ f.io.page=async(id,args)=>{
+  if(args.cmd==='localSend'&&!expired){expired=true;throw Object.assign(Error('expired'),{code:'PAGE_UNAVAILABLE',notStarted:true,command:'localSend'});}
+  return page(id,args);
+ };
+ await steps(f,26);assert.equal(f.s.jobs.length,0);assert.equal(f.calls.filter(x=>x[2]==='localSend').length,1);
+});
+test('unattended mode uses an available host for a frozen conversation',async()=>{
+ const f=fixture();f.add();f.s.settings.unattended=true;f.tabs.get(4).frozen=true;
+ const id='frame:8:demohost';
+ f.io.listTabs=async()=>[...f.tabs.values()].filter(t=>!t.cqFrame);
+ f.io.ensureBackground=async c=>{
+  const t={id,url:c.url,cqFrame:true,status:'complete'};
+  f.tabs.set(id,t);f.pages.set(id,{...structuredClone(f.pages.get(4)),text:''});return t;
+ };
+ await steps(f);
+ assert.ok(!f.calls.some(x=>x[0]==='page'&&x[1]===4));
+ assert.equal(f.calls.filter(x=>x[1]===id&&x[2]==='localSend').length,1);
+ assert.equal(f.s.jobs.length,0);
+});
+test('offline before writing survives a long outage and resumes once',async()=>{
+ const f=fixture();f.add();
+ for(let i=0;i<10&&f.s.jobs[0]?.status==='queued';i++)await steps(f,1);
+ assert.equal(f.s.jobs[0].status,'preparing');
+ f.pages.get(4).blocked='Sin conexión';
+ for(let i=0;i<900;i++)f.advance();
+ await steps(f,2);assert.equal(f.s.jobs[0].status,'preparing');
+ f.pages.get(4).blocked=null;await steps(f);
+ assert.equal(f.calls.filter(x=>x[2]==='localSend').length,1);
+});

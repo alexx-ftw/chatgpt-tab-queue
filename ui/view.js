@@ -202,6 +202,10 @@
       },'edit');
       v.retry=act('Reintentar pendiente',async()=>{if(confirm('Comprueba que no se haya enviado y revisa el borrador antes de reactivar este pendiente. ¿Continuar?')){await rpc('RETRY',{id:v.job.id});await refresh();}},'retry');
       number.type='button';number.title='Arrastra, pulsa o usa Alt + ↑ / ↓ para reordenar';
+      if(options.plan){
+        v.plan=act('Planificar',()=>options.plan(v.job));
+        v.plan.classList.add('cq-plan');read.append(v.plan);
+      }
       v.meta=el('div','','cq-meta');read.append(v.meta);
       const move=async(to,priority=false)=>{
         await rpc('MOVE_JOB',{id:v.job.id,to,priority});
@@ -310,7 +314,9 @@
       v.up.disabled=!v.prev;v.down.disabled=!v.next;v.send.hidden=!queued;v.send.disabled=!!ctx.paused;
       v.send.title=ctx.paused?'Reanuda la cola para enviar':'Enviar ahora o al terminar la respuesta actual';
       const m=job.model||{},model=m.engine||m.effortLabel||'',effort=m.effort||'';
-      const detail=[model,effort&&!model.toLowerCase().includes(effort.toLowerCase())?effort:'',age(job.createdAt)].filter(Boolean).join(' · ');
+      if(v.plan)v.plan.hidden=!queued&&!job.planBlocked;
+      const date=job.notBefore>Date.now()?new Date(job.notBefore).toLocaleString('es-ES',{dateStyle:'short',timeStyle:'short'}):'';
+      const detail=[date&&'Desde '+date,job.link?'Vinculado':'',model,effort&&!model.toLowerCase().includes(effort.toLowerCase())?effort:'',age(job.createdAt)].filter(Boolean).join(' · ');
       text(v.meta,detail);v.meta.hidden=!detail;
       if(job.createdAt)v.meta.title=new Date(job.createdAt).toLocaleString('es-ES');
       const p=phase(job,ctx.paused);v.node.dataset.attention=String(p.attention);

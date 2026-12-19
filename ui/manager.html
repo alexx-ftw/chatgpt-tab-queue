@@ -2,18 +2,21 @@
 <html lang="es">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ChatGPT Queue · Todas las colas</title><link rel="stylesheet" href="manager.css"></head>
 <body>
-<header class="app-header"><div class="brand"><img src="../icons/32.png" width="24" height="24" alt=""><span>ChatGPT Queue</span><span class="version" id="version">v0.9.0</span></div><button id="tools-toggle" class="quiet" aria-label="Ajustes y herramientas" aria-expanded="false" aria-controls="tools">Ajustes y herramientas</button></header>
+<header class="app-header"><div class="brand"><img src="../icons/32.png" width="24" height="24" alt=""><span>ChatGPT Queue</span><span class="version" id="version">v1.0.0</span></div><button id="tools-toggle" class="quiet" aria-label="Ajustes y herramientas" aria-expanded="false" aria-controls="tools">Ajustes y herramientas</button></header>
 <main>
-<section class="toolbar"><div><h1>Todas las colas</h1><p id="summary" role="status" aria-live="polite">Cargando mensajes…</p></div><div class="controls global-controls"><button id="activity-toggle" aria-expanded="false" aria-controls="activity">Historial</button><button id="pause">Pausar todo</button><button id="clear" class="quiet danger">Vaciar toda la cola</button></div></section>
+<section class="toolbar"><div><h1>Todas las colas</h1><p id="summary" role="status" aria-live="polite">Cargando mensajes…</p></div><div class="controls global-controls"><button id="new-plan" disabled>+ Nuevo mensaje</button><button id="activity-toggle" aria-expanded="false" aria-controls="activity">Historial</button><button id="pause">Pausar todo</button><button id="clear" class="quiet danger">Vaciar toda la cola</button></div></section>
 <section class="tools" id="activity" hidden><div class="tool-heading"><h2>Actividad reciente</h2><button class="quiet" id="activity-close">Cerrar</button></div>
-<p>Últimos 100 eventos en este navegador. El historial conserva fechas y estados sin guardar el contenido de los mensajes.</p><ol id="activity-list"></ol></section>
+<p>Últimos 100 eventos en este navegador. El historial conserva fechas y estados sin guardar el contenido de los mensajes.</p><p id="stats"></p><ol id="activity-list"></ol></section>
 <section id="tools"  class="tools" aria-label="Ajustes y herramientas" hidden>
 <div class="tool-heading"><h2>Ajustes y herramientas</h2><button id="tools-close" class="quiet" aria-label="Cerrar ajustes">Cerrar</button></div>
 <div class="tool-row"><div><h3>Actualizaciones</h3><p id="update-status" role="status">El navegador gestiona las actualizaciones.</p></div><button id="check-update">Buscar actualización</button></div>
 <div class="tool-row"><div><h3>Datos y diagnóstico</h3><p>Los pendientes y adjuntos se guardan en este navegador.</p></div><div class="controls"><button id="diagnostics">Copiar diagnóstico</button><a class="button-link" href="transfer.html">Exportar / importar cola</a></div></div>
 <div class="tool-row"><label class="setting"><input id="preserve" type="checkbox" checked><span>Conservar modelo y esfuerzo<small>Se respeta tu cuadro visible. La configuración guardada se reproduce en los contextos internos.</small></span></label></div>
 <div class="tool-row"><label for="shortcut">Atajo para encolar</label><select id="shortcut"><option>Tab</option><option>Alt+Enter</option><option>Ctrl+Shift+Enter</option></select></div>
-<button id="help-toggle"  class="quiet" aria-expanded="false" aria-controls="help-content">Uso y límites</button>
+<div class="tool-row"><label class="setting"><input type="checkbox" id="unattended"><span>Modo desatendido<small>Usar otro contexto de ChatGPT disponible si se suspende la pestaña del chat. Mantén el navegador y al menos una página de ChatGPT abiertos.</small></span></label></div>
+<div class="tool-row"><label class="setting"><input type="checkbox" id="notifications"><span>Notificar al terminar o necesitar revisión<small>Las notificaciones no incluyen texto del chat.</small></span></label></div>
+<div class="tool-row"><p id="compat-result" role="status">Comprueba los editores abiertos sin enviar mensajes.</p><button id="compat">Comprobar compatibilidad</button></div>
+<button id="help-toggle"   class="quiet" aria-expanded="false" aria-controls="help-content">Uso y límites</button>
 <div id="help-content" class="help" hidden><p><kbd class="current-key">Tab</kbd> guarda el texto y los archivos capturables del cuadro nativo. <kbd>Enter</kbd> conserva el envío normal. La extensión no abre pestañas ni cambia tu conversación para enviar.</p><p>Los envíos entre conversaciones siguen sujetos a que ChatGPT permita los contextos internos. La congelación de una pestaña, el cierre del navegador o la suspensión del equipo pueden retrasarlos. Biblioteca, referencias conectadas y modos especiales no tienen compatibilidad universal.</p><p>Editar detiene temporalmente esa conversación. Al guardar o cancelar continúa automáticamente si antes estaba activa; las pausas manuales se respetan. Si hay varias ediciones abiertas, espera a la última. Los envíos inciertos requieren comprobar el historial; nunca se reintentan a ciegas. Vaciar elimina pendientes y sus copias locales de archivos, no respuestas ni el historial de ChatGPT.</p><p>Proyecto no oficial, sin afiliación con OpenAI. No hay servidor propio, telemetría ni pagos de la extensión.</p></div>
 </section>
 <div class="search-toolbar"><div class="search-field"><span id="search-icon" aria-hidden="true"></span><input id="search" type="search" aria-label="Buscar en las colas" placeholder="Buscar conversación, mensaje o archivo" autocomplete="off"><button id="search-clear" class="quiet" aria-label="Borrar búsqueda" hidden>×</button></div><div class="filters" role="group" aria-label="Filtrar mensajes"><button data-filter="all" aria-pressed="true">Todas <span id="count-all">0</span></button><button data-filter="paused" aria-pressed="false">En pausa <span id="count-paused">0</span></button><button data-filter="review" aria-pressed="false">Revisar <span id="count-review">0</span></button></div></div>
@@ -23,5 +26,29 @@
 <section id="queues" aria-label="Mensajes pendientes"></section>
 </main>
 <footer class="app-footer"><span><kbd class="current-key">Tab</kbd> para encolar · <kbd>Enter</kbd> para enviar normalmente</span><span>Los enviados salen de la cola al confirmarse.</span></footer>
-<script src="../core/client.js"></script><script src="view.js"></script><script src="manager.js"></script>
+<dialog id="planner" aria-labelledby="plan-title">
+<form id="plan-form">
+<div class="tool-heading"><h2 id="plan-title">Nuevo mensaje</h2><button type="button" class="quiet" id="plan-close">Cancelar</button></div>
+<label>Conversación<select id="destination"></select></label>
+<input aria-label="Enlace del chat" id="plan-url" type="url" placeholder="https://chatgpt.com/c/…" hidden>
+<div class="plan-row"><select id="template" aria-label="Usar plantilla"><option value="">Usar plantilla…</option></select><button id="save-template" type="button">Guardar plantilla</button><button id="delete-template" type="button" hidden>Eliminar</button></div>
+<label>Mensaje<textarea class="editor" id="plan-text" rows="5" maxlength="2000000" placeholder="Escribe el mensaje"></textarea></label>
+<div id="plan-files"></div>
+<div class="plan-grid">
+<label>Adjuntar archivos<input id="plan-upload" type="file" multiple></label>
+<label>Enviar a partir de<input type="datetime-local" id="plan-date"></label>
+<label>Modelo<input id="plan-model" maxlength="150" list="models" placeholder="Actual del chat"><datalist id="models"></datalist></label>
+<label>Razonamiento<select id="plan-effort"><option value="">Actual del chat</option></select></label>
+</div>
+<small>Usa el nombre exacto del selector. En chats visibles, selecciona también ese modelo en ChatGPT. La fecha usa tu hora local y respeta el orden de la cola.</small>
+<details id="plan-rules"><summary>Condiciones y respuesta anterior</summary>
+<div class="plan-grid"><label>Enviar si la respuesta<select id="plan-match"><option value="yes">Contiene</option><option value="no">No contiene</option></select></label><label>Texto a comprobar<input maxlength="500" id="plan-condition" placeholder="Sin condición"></label></div>
+<button type="button" id="insert-reply">Insertar {{respuesta}}</button>
+<small>Usa el turno anterior de esta cola en el mismo chat. Si falta o la condición falla, se detendrá para revisión. El marcador incorpora el texto de la respuesta en el mensaje.</small>
+</details>
+<p id="plan-error" role="alert"></p>
+<div class="plan-actions"><button type="button" id="plan-copy">Duplicar</button><button id="plan-submit" type="submit">Encolar</button></div>
+</form>
+</dialog>
+<script src="../core/client.js"></script><script src="view.js"></script><script src="planner.js"></script><script src="manager.js"></script>
 </body></html>

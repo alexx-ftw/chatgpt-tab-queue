@@ -7,6 +7,7 @@ try {
  await context.route(/^https?:/,r=>r.abort());
  const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker',{timeout:8000});
  const page=await context.newPage();page.setDefaultTimeout(5000);
+ if(process.env.CQ_PLAN_SCREEN)await page.setViewportSize({width:1280,height:1200});
  page.on('pageerror',e=>console.log(e.message));
  await page.goto(new URL('/ui/manager.html',worker.url()).href);
  await page.evaluate(async()=>{
@@ -30,5 +31,37 @@ try {
  await page.waitForFunction(()=>document.querySelector('.cq-preview')?.naturalWidth>0);
  assert.equal(await page.locator('.cq-job').count(),2);
  assert.equal(await page.evaluate(async()=>(await CQClient.rpc('GET_STATE')).paused),true);
+ const state=()=>page.evaluate(async()=>(await CQClient.rpc('GET_STATE')));
+ const next='https://chatgpt.com/c/22222222-2222-4222-8222-222222222222';
+ await page.locator('#new-plan').click();
+ await page.locator('#plan-url').fill(next);
+ await page.locator('#plan-text').fill('Future job');
+ await page.locator('#plan-date').fill('2037-01-01T10:00');
+ await page.locator('#plan-model').fill('Test');
+ await page.locator('#plan-effort').selectOption('medium');
+ await page.locator('#plan-upload').setInputFiles({name:'one.txt',mimeType:'text/plain',buffer:Buffer.from('fixture')});
+ if(process.env.CQ_PLAN_SCREEN)await page.locator('#planner').screenshot({path:process.env.CQ_PLAN_SCREEN});
+ await page.locator('#plan-submit').click();
+ const closed=async()=>{try{await page.locator('#planner').waitFor({state:'hidden',timeout:3000});}catch{throw Error(await page.locator('#plan-error').textContent()||'dialog stuck');}};
+ await closed();
+ const job=page.locator('.cq-job').filter({hasText:'Future job'});
+ assert.equal((await state()).jobs.at(-1).files.length,1);
+ assert.equal((await state()).jobs.at(-1).model.effort,'medium');
+ assert.ok((await state()).jobs.at(-1).notBefore>Date.now());
+ await job.locator('.cq-plan').click();
+ await page.locator('#plan-files button').click();
+ await page.locator('#plan-submit').click();await closed();
+ assert.equal((await state()).jobs.at(-1).files.length,0);
+ await job.locator('.cq-plan').click();
+ await page.locator('#plan-text').fill('Copy');
+ await page.locator('#plan-copy').click();await closed();
+ assert.equal((await state()).jobs.length,4);
+ await job.locator('.cq-plan').click();
+ await page.locator('#destination').selectOption('11111111-1111-4111-8111-111111111111');
+ page.once('dialog',d=>d.accept());
+ await page.locator('#plan-submit').click();await closed();
+ assert.equal((await state()).jobs.at(-1).conversationId,'11111111-1111-4111-8111-111111111111');
+ assert.equal((await state()).paused,true);
+ console.log('PASS planning, attachment lifecycle, copy, move, schedule, model');
  console.log('PASS real extension: IndexedDB, preview, move, remove, undo with file, paused');
 }finally{await context.close()}

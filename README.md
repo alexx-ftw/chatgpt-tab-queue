@@ -42,6 +42,32 @@ v0.5.1 database/client modules. It is a data-transfer tool, not an updater.
 Transfer files contain private data: never upload them to this repository.
 The transfer screen currently caps total attachment data at 256 MiB.
 
+## v1.0.0 · Planificación y recuperación
+
+En **Todas las colas**, abre **+ Nuevo mensaje** o **Planificar** en un pendiente.
+Selecciona una conversación o pega el enlace de un chat existente. Puedes cambiar
+los adjuntos, duplicar o mover el mensaje y guardar su texto como plantilla local.
+Con **Conservar modelo y esfuerzo**, las vistas internas intentan reproducir la
+configuración. En una pestaña visible elige el modelo y el esfuerzo en ChatGPT.
+
+![Planificador en Chromium con datos de prueba](docs/planner-v100.png)
+
+- **Enviar a partir de** establece la hora local mínima. Se conserva el orden de cada cola.
+  Un mensaje futuro al principio retrasa los siguientes. Mantén el navegador abierto
+  y al menos una pestaña de ChatGPT disponible y con sesión iniciada.
+- **Condiciones y respuesta anterior** comprueba si la última respuesta contiene o
+  excluye una frase literal, sin distinguir mayúsculas. Usa `{{respuesta}}` para
+  insertar el texto de esa respuesta. Solo se admite el turno anterior verificado
+  de la misma cola de un chat estándar, hasta 100 000 caracteres. Si cambia el turno
+  o falla la condición, revisa el pendiente en **Planificar** y reanuda la cola.
+- **Ajustes y herramientas** permite comprobar los editores abiertos, activar avisos
+  sin contenido del chat y usar otra pestaña disponible como anfitriona cuando
+  la del chat está suspendida. Los avisos y el modo desatendido son opcionales.
+- La cola espera si falta conexión antes de escribir. Si se desconoce el resultado
+  de un envío, queda pendiente de revisión para evitar duplicados.
+- El gestor calcula una estimación con la mediana de hasta 30 tiempos por chat
+  cuando hay al menos tres muestras y la cola está activa sin condiciones ni fechas.
+
 ## v0.9.0 · Control de mensajes
 
 [Panel compacto](docs/panel-v090.png) · [Gestor de colas](docs/manager-v090.png)

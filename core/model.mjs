@@ -55,11 +55,11 @@ export function addJob(s,p,now=Date.now()) {
   if(!s.conversations[id]) s.conversations[id]={...t,id,localId:p.target.localId||null,title:String(p.target.title||'Chat nuevo').slice(0,250),paused:false,reason:'',waiting:null,nextCheckAt:0};
   const c=s.conversations[id];
   const job={id:globalThis.crypto.randomUUID(),requestId:p.requestId||null,conversationId:id,text:p.text,doc:p.doc||null,files:p.files.map(f=>({id:f.id,name:f.name,type:f.type||'',size:f.size,lastModified:f.lastModified||0})),sourceTabId:p.sourceTabId,model:p.model||null,options:p.options||[],createdAt:now,status:p.hold?'held':'queued',reason:'',attempt:null};
-  s.jobs.push(job); c.nextCheckAt=0; return job;
+  s.jobs.push(job); delete c.completedAt; c.nextCheckAt=0; return job;
 }
 export function markPreparing(s,id,tabId,baseline,now=Date.now()) {
   const j=s.jobs.find(j=>j.id===id),c=j&&s.conversations[j.conversationId];
-  if(!j||j.status!=='queued'||pendingFor(s,j.conversationId)[0]!==j||c.waiting||c.paused||s.paused) throw Error('Este mensaje no está listo para enviarse.');
+  if(!j||j.status!=='queued'||(j.notBefore||0)>now||pendingFor(s,j.conversationId)[0]!==j||c.waiting||c.paused||s.paused) throw Error('Este mensaje no está listo para enviarse.');
   j.status='preparing'; j.attempt={token:crypto.randomUUID(),tabId,startedAt:now,beforeUser:baseline?.lastUser?.id||null,beforeFinal:baseline?.finalId||null};
   return j;
 }
@@ -99,6 +99,7 @@ export function acknowledge(s,id,user,snapshot,now=Date.now()) {
     if(s.helper?.conversationId===old)s.helper.conversationId=cid;
     if(s.helpers?.[old]){const helper=s.helpers[old];delete s.helpers[old];helper.conversationId=cid;helper.url=real.url;s.helpers[cid]=helper;}
   }
+  c.lastDelivery={jobId:j.id,receiptId:user.id};
   c.waiting={receiptId:user.id,beforeFinal:j.attempt.beforeFinal,sawBusy:snapshot.state==='busy',since:now};
   c.nextCheckAt=0;
   finishDelivered(s,i,j,c,now);
@@ -144,6 +145,10 @@ export function reconcileWait(s,id,snap,now=Date.now()) {
   if(snap.lastUser?.id!==w.receiptId) return false;
   const finalChanged=!!snap.finalId&&snap.finalId!==w.beforeFinal;
   if(snap.state==='idle'&&snap.idleStable&&!snap.blocked&&(w.sawBusy||finalChanged)) {
+    if(w.since&&now>w.since){
+      const samples=[...(c.responseTimes||[]),now-w.since].slice(-30);
+      c.responseTimes=samples;c.completedAt=now;
+    }
     c.waiting=null;c.nextCheckAt=now;return true;
   }
   return false;
