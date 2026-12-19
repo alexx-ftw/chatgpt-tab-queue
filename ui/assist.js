@@ -5,12 +5,15 @@
  const dialog=$('local-dialog'),entries=$('local-entries');
  const tr=t=>globalThis.CQTranslate?.(t)||t;
  const make=(tag,label)=>{const n=document.createElement(tag);n.textContent=label;return n;};
+ document.addEventListener('visibilitychange',()=>{if(document.hidden&&dialog.open)dialog.close();});
+ dialog.addEventListener('close',()=>entries.replaceChildren());
  async function list(){
   const drafts=await rpc('DRAFT_LIST');
   entries.replaceChildren(...drafts.map(d=>{
    const card=make('section',''),open=make('button',tr('Revisar texto')),remove=make('button',tr('Eliminar'));
    card.append(make('strong',d.title),make('small',new Date(d.at).toLocaleString()),make('pre',d.text),open,remove);
    open.onclick=run(async()=>{
+    if(!(await rpc('DRAFT_LIST')).some(x=>x.key===d.key&&x.at===d.at))throw Error('La cuenta o el borrador cambió.');
     dialog.close();await CQPlanner.open(state);
     $('plan-text').value=d.text;$('plan-text').dispatchEvent(new Event('input',{bubbles:true}));
    });

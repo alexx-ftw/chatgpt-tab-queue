@@ -42,6 +42,17 @@ v0.5.1 database/client modules. It is a data-transfer tool, not an updater.
 Transfer files contain private data: never upload them to this repository.
 The transfer screen currently caps total attachment data at 256 MiB.
 
+## v1.6.0 · Probar y controlar los envíos
+
+- En **Flujos → Simular sin enviar**, escribe respuestas de prueba separadas por una línea con `---`. Se muestran los pasos y el texto resultante. No se consulta ningún modelo ni se modifica la cola. La simulación comprueba las ramas y los turnos, no la disponibilidad del navegador.
+- Usa `{{respuesta_2}}` para reutilizar la última respuesta verificada del paso 2, incluso en otro chat. También puedes usar `{{respuesta}}`, `{{fecha}}`, `{{hora}}`, `{{proyecto}}` y `{{campo:tema}}`. Los campos se piden al simular o iniciar. Las plantillas también admiten campos y proyecto.
+- Configura franjas horarias locales por chat, incluso de noche. Los flujos admiten hasta 50 turnos y límites opcionales de minutos y fallos detectados. El reloj corre también durante las pausas desde el inicio programado. El límite impide nuevos envíos sin cancelar respuestas en curso.
+- En **Supervisión** revisa el último paso confirmado y renueva los límites sin añadir turnos. Si un envío queda sin confirmar, revísalo antes de continuar. **Ver envío** muestra el texto preparado y los adjuntos. Los enlaces a respuestas requieren verificar el turno en una pestaña abierta.
+- Activa Ctrl+K en Ajustes si quieres sustituir el buscador de ChatGPT por el de colas. Usa Mayús+clic en las casillas para seleccionar un intervalo. El gestor se compacta en ventanas estrechas. Si el sistema admite botones, las notificaciones individuales permiten abrir el chat o cambiar su pausa. Los casos que requieren revisión abren el gestor.
+- Los borradores locales opcionales requieren un identificador de cuenta visible y una única cuenta verificable para recuperarlos. Las copias antiguas sin identificador quedan ocultas. Tras pulsar Intro se comprueba que el turno nuevo coincide antes de borrar el texto guardado. La cola sigue siendo compartida por el perfil del navegador.
+- Se comprueba el espacio disponible cuando el navegador ofrece una estimación. Las copias automáticas opcionales conservan hasta tres versiones locales, con hasta 16 MiB de archivos por copia. Se recuperan en pausa, sin reactivar automatizaciones. Desactivar las copias elimina las tres.
+- La publicación ejecuta las pruebas de navegador en Chromium con datos simulados antes de firmar.
+
 ## v1.5.0 · Revisión antes de enviar
 
 Las funciones nuevas son opcionales. Se activan en **Todas las colas → Ajustes y herramientas**.

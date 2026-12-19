@@ -214,7 +214,7 @@
    await rpc('RELEASE',{id:jobId});nativeFiles.delete(t.id);seenCards.delete(t.id);
    if(state?.settings.localDrafts){
     if(pendingDraft?.key===t.id)pendingDraft=null;
-    rpc('LOCAL_DRAFT',{key:t.id,text:''}).catch(()=>{});
+    rpc('LOCAL_DRAFT',{account:snap.account,key:t.id,text:''}).catch(()=>{});
    }
   }catch(e){
    notify(e.message);if(!jobId)for(const f of uploaded)await rpc('FILE_DELETE',{id:f.id}).catch(()=>{});
@@ -272,6 +272,27 @@
   return globalThis.CQPage({cmd:'uiAnchor'}).tabBlocked;
  }
  listen(document,'keydown',e=>{
+  if(e.isTrusted&&!e.isComposing&&!composing&&!e.defaultPrevented&&!e.altKey&&!e.metaKey&&!e.shiftKey&&!state?.isHelper){
+   if(e.ctrlKey&&e.key.toLowerCase()==='k'&&state?.settings.globalSearch){
+    e.preventDefault();e.stopImmediatePropagation();if(!e.repeat)rpc('OPEN_MANAGER',{search:true}).catch(()=>{});return;
+   }
+   if(e.key==='Enter'&&!e.ctrlKey&&!e.repeat&&state?.settings.localDrafts&&e.target===CQPage({cmd:'uiAnchor'}).editor){
+    const before=inspect();
+    if(before.ready&&before.account&&!before.accountConflict&&clean(before.text)){
+     const key=target(before).id;
+     flushDraft();
+     let left=40;
+     setTimeout(function verify(){
+      if(disposed||!state?.settings.localDrafts)return;
+      const after=inspect(),u=after.lastUser;
+      if(after.account!==before.account||after.accountConflict||target(after).id!==key)return;
+      if(after.ready&&!clean(after.text)&&u?.id&&u.id!==before.lastUser?.id&&(u.textCandidates||[u.text]).some(t=>clean(t)===clean(before.text))){
+       rpc('LOCAL_DRAFT',{key,account:before.account,sentText:before.text,text:''}).catch(()=>{});
+      }else if(--left)setTimeout(verify,250);
+     },250);
+    }
+   }
+  }
   const shortcut=state?.settings?.shortcut||'Tab';
   const key=e.key.length===1?e.key.toUpperCase():e.key;
   const matches=[e.ctrlKey?'Ctrl':'',e.altKey?'Alt':'',e.shiftKey?'Shift':'',key].filter(Boolean).join('+')===shortcut&&!e.getModifierState?.('AltGraph');
@@ -320,10 +341,10 @@
   if(!state?.settings.localDrafts||!e.isTrusted||e.isComposing||saving||state.isHelper||document.querySelector('[data-cq-reservation]'))return;
   const anchor=CQPage({cmd:'uiAnchor'});
   if(!anchor.editor||anchor.editor!==e.target||anchor.tabBlocked)return;
-  const snap=inspect();if(!snap.ready||snap.accountConflict)return;
+  const snap=inspect();if(!snap.ready||snap.accountConflict||!snap.account)return;
   const t=target(snap);
   if(pendingDraft&&pendingDraft.key!==t.id)flushDraft();
-  pendingDraft={key:t.id,text:snap.text,title:t.title};clearTimeout(draftTimer);draftTimer=setTimeout(flushDraft,600);
+  pendingDraft={account:snap.account,key:t.id,text:snap.text,title:t.title};clearTimeout(draftTimer);draftTimer=setTimeout(flushDraft,600);
  },true);
  listen(window,'pagehide',flushDraft);
  listen(window,'blur',flushDraft);

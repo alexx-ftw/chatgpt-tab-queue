@@ -1,3 +1,4 @@
+import {advance,budget,fieldsFor,renderStep,exhausted} from './run.mjs';
 import {matches} from './assist.mjs';
 import {addJob,targetFromURL} from './model.mjs';
 
@@ -17,16 +18,16 @@ export function checkGraph(graph){
  return nodes;
 }
 function enqueue(s,flow,now,answer=''){
- const n=flow.nodes[flow.step-1],target=targetFromURL(n.url),parts=n.text.split('{{respuesta}}');
- if(parts.length>1&&(!answer.trim()||answer.length>100000||n.text.length+answer.length*(parts.length-1)>2000000))throw Error('La respuesta no cabe en el siguiente paso.');
+ const n=flow.nodes[flow.step-1],target=targetFromURL(n.url);
+ const text=renderStep(flow,answer,s.conversations[target.id]?.project,now);
  const model=n.engine||n.effort?{engine:n.engine||null,effort:n.effort||null}:null;
- const j=addJob(s,{target:{...target,title:s.conversations[target.id]?.title||'Chat · '+target.id.slice(-8)},files:[],text:parts.join(answer),model},now);
+ const j=addJob(s,{target:{...target,title:s.conversations[target.id]?.title||'Chat · '+target.id.slice(-8)},files:[],text,model},now);
  j.flow=flow;return j;
 }
 export function startFlow(s,p,now){
  if(!Number.isInteger(p.limit)||p.limit<1||p.limit>50)throw Error('El límite debe estar entre 1 y 50 turnos.');
  const nodes=checkGraph(p.nodes);
- const j=enqueue(s,{nodes,step:1,left:p.limit,id:crypto.randomUUID()},now);
+ const j=enqueue(s,{nodes,step:1,left:p.limit,id:crypto.randomUUID(),budget:budget(p,now),fields:fieldsFor(nodes,p.fields)},now);
  j.notBefore=validDate(p.at);
  return j.id;
 }
@@ -54,7 +55,7 @@ export function nextStep(s,w,snap,reply,now){
   if(!snap.finalId||snap.finalId===w.beforeFinal||snap.lastUser?.id!==w.receiptId||reply?.id!==snap.finalId||!reply?.text?.trim()||reply.text.length>100000)throw Error('No se pudo verificar el último turno del flujo.');
   const step=matches(node,reply.text)?node.yes:node.no;
   if(step){
-   const job=enqueue(s,{...flow,step,left:flow.left-1},now,reply.text);
+   const job=enqueue(s,advance(flow,step,reply,w.receiptId),now,reply.text);
    if(w.account)job.account=w.account;
   }
  }
@@ -97,5 +98,23 @@ export function studioRequest(s,p,now){
  return result;
 }
 export function chainInfo({flow,recurrence}){
- return flow?{id:flow.id,label:'Paso '+flow.step+' · '+flow.left+' turnos máx.'}:recurrence?{id:recurrence.id,label:'Repetir cada '+recurrence.minutes+' min · '+recurrence.left+' más'}:null;
+ return flow?{id:flow.id,checkpoint:flow.checkpoint?.step||0,step:flow.step,budget:flow.budget,blocked:exhausted(flow,Date.now()),label:'Paso '+flow.step+' · '+flow.left+' turnos máx.'}:recurrence?{id:recurrence.id,label:'Repetir cada '+recurrence.minutes+' min · '+recurrence.left+' más'}:null;
+}
+export function simulate(p,replies,projects={},now=Date.now()){
+ const s={jobs:[],aliases:{},conversations:{}},trace=[];
+ for(const n of p.nodes){
+  const t=targetFromURL(n.url);s.conversations[t.id]={...t,project:projects[t.id]||''};
+ }
+ startFlow(s,p,now);let bytes=0;
+ while(s.jobs.length){
+  const j=s.jobs.shift(),f=j.flow,n=f.nodes[f.step-1],index=trace.length;
+  if((bytes+=j.text.length)>3000000)throw Error('La simulación supera el tamaño de vista previa.');
+  const row={step:f.step,url:n.url,text:j.text};trace.push(row);
+  if(f.left<=1||!n.yes&&!n.no)break;
+  const text=replies[index];
+  if(!text?.trim()){row.missing=true;break;}
+  const receiptId='test-'+index,finalId='result-'+index;
+  nextStep(s,{flow:f,receiptId},{lastUser:{id:receiptId},finalId},{id:finalId,text},now);
+ }
+ return trace;
 }

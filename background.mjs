@@ -1,3 +1,5 @@
+import {resumeFlow,exhausted,gate} from './core/run.mjs';
+import {resolveReply} from './core/plans.mjs';
 import {draftList,newer,published,timedStats} from './core/assist.mjs';
 import {conflicts,version,reviewAction,reversible,validUndo,restoreChange} from './core/review.mjs';
 import {mergePlan,applyMerge,profile} from './core/control.mjs';
@@ -31,7 +33,9 @@ function snapshot(s){
  backupTask=backupTask.then(async()=>{
   const data=await exportBackup(true);
   if(!data.state.jobs.length||!data.state.settings.snapshots)return;
-  await chrome.storage.local.set({queueRecovery:data,recoveryStatus:new Date().toLocaleString('es-ES')+' · '+data.state.jobs.length+' pendientes'});
+  const {queueRecovery,queueEarlier=[]}=await chrome.storage.local.get(['queueRecovery','queueEarlier']);
+  const older=[queueRecovery,...queueEarlier].filter(x=>x&&x.createdAt!==data.createdAt).slice(0,2);
+  await chrome.storage.local.set({queueRecovery:data,queueEarlier:older,recoveryIndex:[data,...older].map(x=>x.createdAt),recoveryStatus:new Date().toLocaleString('es-ES')+' · '+data.state.jobs.length+' pendientes'});
  }).catch(async e=>{savedKey='';await chrome.storage.local.set({recoveryStatus:e.message}).catch(()=>{});});
 }
 async function periodic(){
@@ -83,13 +87,43 @@ const notified=new Set(),pendingNotices=new Map();let noticeTimer;
 function queueNotice(cid,review){
  pendingNotices.set(cid,review||pendingNotices.get(cid)||false);
  if(noticeTimer)return;
- noticeTimer=setTimeout(()=>{
-  noticeTimer=null;const total=pendingNotices.size,attention=[...pendingNotices.values()].filter(Boolean).length;
+ noticeTimer=setTimeout(async()=>{
+  noticeTimer=null;
+  const total=pendingNotices.size,attention=[...pendingNotices.values()].filter(Boolean).length;
+  const id=total===1?[...pendingNotices.keys()][0]:null;
   pendingNotices.clear();
-  chrome.notifications.create('queue-summary',{type:'basic',title:'ChatGPT Queue',iconUrl:chrome.runtime.getURL('icons/128.png'),
-   message:[attention?attention+' para revisar':'',total>attention?(total-attention)+' completadas':''].filter(Boolean).join(' · ')}).catch(()=>{});
+  const state=await store.getState().catch(()=>null);
+  if(!state?.settings.notifications)return;
+  const c=id&&state.conversations[id],options={type:'basic',title:'ChatGPT Queue',iconUrl:chrome.runtime.getURL('icons/128.png'),
+   message:[attention?attention+' para revisar':'',total>attention?(total-attention)+' completadas':''].filter(Boolean).join(' · ')};
+  if(c&&!c.isNew&&c.kind!=='dot'){
+   const action=c.paused?'resume':'pause';
+   const buttons=[{title:'Abrir chat'},{title:c.paused?'Reanudar':'Pausar'}];
+   try{await chrome.notifications.create('cq-'+action+'-'+id,{...options,buttons});return;}catch{}
+  }
+  await chrome.notifications.create('queue-summary',options).catch(()=>{});
  },1500);
 }
+chrome.notifications?.onButtonClicked?.addListener((key,index)=>{
+ const match=/^cq-(resume|pause)-([a-f0-9-]{20,64})$/i.exec(key);
+ if(!match)return;
+ const [,action,id]=match;
+ const manager=()=>chrome.tabs.create({url:chrome.runtime.getURL('ui/manager.html')});
+ (async()=>{
+  const s=await store.getState(),c=s.conversations[id];
+  if(!s.settings.notifications||!c||targetFromURL(c.url).id!==id)return;
+  if(index===0)return chrome.tabs.create({url:c.url});
+  if(index!==1)return;
+  if(action==='pause')return coordinator.pause(id);
+  await coordinator.change(state=>{
+   const lane=state.conversations[id];
+   if(!lane?.paused||state.paused||lane.reason!=='Pausa manual'||lane.interrupted||lane.question||lane.editPause||
+     exhausted(lane.waiting?.flow,Date.now())||state.jobs.some(j=>j.conversationId===id&&(j.status!=='queued'||j.expiresAt<=Date.now()||exhausted(j.flow,Date.now()))))throw Error('Requiere revisión');
+   lane.paused=false;lane.reason='';lane.nextCheckAt=0;
+  });
+  schedule();
+ })().catch(manager).finally(()=>chrome.notifications.clear(key));
+});
 async function notifyActivity(s){
  if(!s.settings.notifications||!chrome.notifications)return;
  for(const [cid,c] of Object.entries(s.conversations)){
@@ -141,6 +175,15 @@ const io={...surfaces,wakeAt,now:()=>Date.now(),changed,canStart:()=>!updates.pe
 };
 const coordinator=createCoordinator({store,io});
 let saves=Promise.resolve();
+async function identifiedAccount(){
+   const tabs=(await listTabs()).filter(t=>!t.discarded&&!t.frozen);
+   const ids=await Promise.all(tabs.map(async t=>{
+    const x=await page(t.id,{cmd:'inspect'}).catch(()=>null);
+    return x&&!x.accountConflict&&x.account;
+   }));
+   if(!ids[0]||ids.some(x=>x!==ids[0]))throw Error('Abre ChatGPT con una única cuenta identificable para recuperar borradores.');
+   return ids[0];
+}
 function drafts(fn,enabled){
  const task=saves.then(async()=>{
   const {localDrafts=[],draftsEnabled=false}=await chrome.storage.local.get(['localDrafts','draftsEnabled']);
@@ -204,14 +247,19 @@ async function handle(m,sender){
  switch(m.type){
   case 'LOCAL_DRAFT':{
    if(who.ui||typeof m.text!=='string'||m.text.length>100000||typeof m.key!=='string'||m.key.length>250)throw Error('Borrador no compatible.');
+   if(typeof m.account!=='string'||!m.account)return false;
+   const scope=await store.checksum(new TextEncoder().encode(m.account));
    await drafts(list=>{
-    const entry={key:who.tabId+'-'+m.key,text:m.text,title:String(m.title||'Chat').slice(0,200),at:Date.now()};
+    const entry={scope,key:scope+'-'+who.tabId+'-'+m.key,text:m.text,title:String(m.title||'Chat').slice(0,200),at:Date.now()};
+    if(m.sentText&&list.find(d=>d.key===entry.key)?.text!==m.sentText)return list;
     return draftList(list,entry.at,entry);
    });return true;
   }
   case 'DRAFT_LIST':{
    if(!who.ui)throw Error('Abre el gestor.');
-   return drafts(list=>m.clear?[]:m.remove?list.filter(d=>d.key!==m.remove||d.at!==m.at):list);
+   if(!(await chrome.storage.local.get('draftsEnabled')).draftsEnabled)return [];
+   const scope=await store.checksum(new TextEncoder().encode(await identifiedAccount()));
+   return (await drafts(list=>m.clear||m.remove?list.filter(d=>d.scope!==scope||!m.clear&&(d.key!==m.remove||d.at!==m.at)):list)).filter(d=>d.scope===scope);
   }
   case 'DRAFT_OPT':{
    if(!who.ui)throw Error('Abre el gestor.');
@@ -228,6 +276,14 @@ async function handle(m,sender){
    const s=await store.getState();
    return {timings:timedStats(s.history),compat:(await chrome.storage.local.get('compatSummary')).compatSummary};
   }
+  case 'CONTINUE_FLOW':{
+   if(!who.ui)throw Error('Abre el gestor.');
+   await coordinator.change(s=>{
+    const c=s.conversations[m.cid],flow=c?.waiting?.flow||s.jobs.find(j=>j.conversationId===m.cid)?.flow;
+    if(!flow||flow.id!==m.id||flow.step!==m.step||exhausted(flow,Date.now())&&!m.renew)throw Error('Actualiza el diagnóstico y revisa los límites.');
+    resumeFlow(s,flow.id,Date.now());
+   });schedule();return true;
+  }
   case 'REVIEW':{
    if(!who.ui)throw Error('Abre el gestor.');
    await coordinator.change(s=>m.action==='undo'?restoreChange(s,m.token,Date.now()):reviewAction(s,m,Date.now()));schedule();return true;
@@ -236,9 +292,18 @@ async function handle(m,sender){
    if(!who.ui)throw Error('Abre el gestor.');
    return (await store.getState()).jobs.find(j=>j.id===m.id)?.versions||[];
   }
+  case 'PREVIEW':
   case 'SOURCE_REPLY':{
    if(!who.ui)throw Error('Abre el gestor.');
    const s=await store.getState(),c=s.conversations[m.cid];
+   const j=m.type==='PREVIEW'?s.jobs.find(x=>x.id===m.id&&x.conversationId===m.cid):null;
+   if(m.type==='PREVIEW'&&!j)throw Error('El mensaje ya no está pendiente.');
+   const preview=text=>{
+    const now=Date.now(),ahead=s.jobs.filter(x=>x.conversationId===m.cid).indexOf(j);
+    const reason=j.status!=='queued'?j.reason||j.status:s.paused?'Pausa global':c.paused?c.reason||'Chat en pausa':c.waiting?'Esperando respuesta':ahead?ahead+' por delante':j.expiresAt&&j.expiresAt<=now?'Caducado':gate(j,c,now)||(j.notBefore>now?'Programado para '+new Date(j.notBefore).toLocaleString():j.after?'Espera una dependencia':j.grace?'Cuenta atrás':c.reason||'Pendiente de verificar el editor');
+    return {text,reason,files:j.files,model:j.model};
+   };
+   if(j&&!j.link)return preview(j.text);
    if(!c||c.isNew||c.kind==='dot'||c.waiting)throw Error('Espera a que termine el chat de origen.');
    const tabs=(await listTabs()).filter(t=>!t.discarded&&!t.frozen&&t.url?.split(/[?#]/)[0]===c.url);
    if(tabs.length!==1)throw Error('Abre una única pestaña del chat de origen.');
@@ -249,7 +314,7 @@ async function handle(m,sender){
    const reply=await page(tabs[0].id,{cmd:'readReply',account:a.account,conversationId:c.id,beforeUser:a.lastUser.id,finalId:a.finalId});
    const b=await read();
    if(!ok(b)||b.account!==a.account||b.lastUser.id!==a.lastUser.id||b.finalId!==a.finalId||!reply?.text||reply.id!==a.finalId)throw Error('La respuesta cambió o no es legible.');
-   return reply.text;
+   return j?preview(resolveReply(j,c,b,reply)):reply.text;
   }
   case 'STEER':{
    if(who.ui||updates.pending)throw Error('Abre el chat para redirigir una respuesta.');
@@ -273,7 +338,7 @@ async function handle(m,sender){
   case 'SNAPSHOTS':{
    if(!who.ui)throw Error('Abre el gestor.');
    await coordinator.change(s=>{s.settings.snapshots=m.enabled===true;});
-   if(!m.enabled){await backupTask;savedKey='';await chrome.storage.local.remove(['queueRecovery','recoveryStatus']);}
+   if(!m.enabled){await backupTask;savedKey='';await chrome.storage.local.remove(['queueRecovery','recoveryStatus','queueEarlier','recoveryIndex']);}
    return true;
   }
   case 'PING':return {version:chrome.runtime.getManifest().version};
@@ -326,14 +391,20 @@ async function handle(m,sender){
   }
   case 'GET_DRAFT_BACKUP':{
    if(!who.ui)throw Error('Recupera el borrador desde Todas las colas.');
-   const s=await store.getState(),d=s.draftBackups?.[m.token];if(!d)throw Error('La copia ya se ha restaurado o eliminado.');return d.backup;
+   const s=await store.getState(),d=s.draftBackups?.[m.token];if(!d)throw Error('La copia ya se ha restaurado o eliminado.');
+   if(!d.account||d.account!==await identifiedAccount())throw Error('No se pudo verificar la cuenta de esta copia.');
+   return d.backup;
   }
   case 'DISMISS_DRAFT_BACKUP':{
    if(!who.ui)throw Error('Gestiona las copias desde Todas las colas.');
    return coordinator.change(s=>{if(s.jobs.some(j=>j.attempt?.token===m.token&&['preparing','submitting'].includes(j.status)))throw Error('Espera a que finalice el envío antes de eliminar esta copia.');if(s.draftBackups)delete s.draftBackups[m.token];});
   }
   case 'GET_JOB':{const s=await store.getState(),j=s.jobs.find(j=>j.id===m.id);if(!j)throw Error('El mensaje ya no está pendiente.');return {id:j.id,text:j.text,files:j.files,status:j.status};}
-  case 'FILE_BEGIN':return store.beginFile(m.meta,who.owner);
+  case 'FILE_BEGIN':{
+   const info=await navigator.storage?.estimate?.().catch(()=>null);
+   if(info&&info.quota-info.usage<m.meta.size+65536)throw Error('Espacio local insuficiente para el adjunto.');
+   return store.beginFile(m.meta,who.owner);
+  }
   case 'FILE_PART':await store.writePart(m.id,m.index,m.data,who.owner);return true;
   case 'FILE_FINISH':return store.finishFile(m.id,who.owner);
   case 'FILE_DELETE':{
@@ -471,7 +542,7 @@ async function handle(m,sender){
   case 'EDIT':return coordinator.change(s=>{const j=s.jobs.find(j=>j.id===m.id);if(!j||!['queued','held','error'].includes(j.status))throw Error('Ese mensaje ya se está enviando.');if(typeof m.text!=='string'||m.text.length>2000000||(!m.text.trim()&&!j.files.length))throw Error('Texto inválido.');if(j.text!==m.text)version(j);j.text=m.text;j.doc=null;j.editRevision=(j.editRevision||0)+1;});
   case 'SETTINGS':return coordinator.change(s=>{
    if(who.ui){
-    for(const k of ['loopGuard','decisionsOnly','focusMode','questions','contradictions','minimal','titles','monitor','recovery','archive','compact','floating','badges','duplicates'])if(typeof m[k]==='boolean')s.settings[k]=m[k];
+    for(const k of ['globalSearch','loopGuard','decisionsOnly','focusMode','questions','contradictions','minimal','titles','monitor','recovery','archive','compact','floating','badges','duplicates'])if(typeof m[k]==='boolean')s.settings[k]=m[k];
     if([0,5,10,30].includes(m.delay)){
      s.settings.delay=m.delay;for(const j of s.jobs)delete j.grace;
     }
@@ -487,7 +558,7 @@ async function handle(m,sender){
    }
    if(m.folded!==undefined&&typeof m.folded==='boolean')s.settings.folded=m.folded;
    if(typeof m.preserveModel==='boolean')s.settings.preserveModel=m.preserveModel;});
-  case 'OPEN_MANAGER':await chrome.tabs.create({url:chrome.runtime.getURL('ui/manager.html')});return true;
+  case 'OPEN_MANAGER':await chrome.tabs.create({url:chrome.runtime.getURL('ui/manager.html')+(m.search?'#search':'')});return true;
   case 'OPEN_CHAT':{const s=await store.getState(),id=s.aliases[m.conversationId]||m.conversationId,c=s.conversations[id];if(!c)throw Error('Conversación no encontrada.');await chrome.tabs.create({url:c.url});return true;}
   case 'MANUAL_STOP':{
    const s=await store.getState();const id=m.conversationId;if(s.conversations[id])await coordinator.pause(id);return true;

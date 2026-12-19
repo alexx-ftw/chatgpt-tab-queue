@@ -3,7 +3,7 @@ export function watchQueue(s,now,seen){
  for(const c of Object.values(s.conversations)){
   const j=s.jobs.find(x=>x.conversationId===c.id);
   if(s.paused||c.paused||!j||j.status!=='queued'||j.notBefore>now||j.expiresAt<=now||c.waiting||j.after||c.editPause||
-     /cuota|turno libre|sin conexión|borrador|modelo|adjuntos/i.test(c.reason||'')){seen.delete(c.id);continue;}
+     /horario local|límite de fallos|agotó el tiempo|cuota|turno libre|sin conexión|borrador|modelo|adjuntos/i.test(c.reason||'')){seen.delete(c.id);continue;}
   let entry=seen.get(c.id);
   if(!entry||entry.id!==j.id){entry={id:j.id,since:now};seen.set(c.id,entry);}
   if(now-entry.since>=180000)stalled.push({cid:c.id,entry});

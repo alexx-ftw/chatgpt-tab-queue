@@ -18,7 +18,8 @@
 <div class="tool-row"><label for="delay">Margen para pausar antes del envío</label><select id="delay"><option value="0">Sin demora</option><option value="5">5 s</option><option value="10">10 s</option><option value="30">30 s</option></select></div>
 <div class="workflow-settings">
 <label class="setting"><input type="checkbox" id="focusMode"><span>Modo concentración<small>Oculta la cola mientras ChatGPT trabaja, excepto si necesita atención.</small></span></label>
-<label class="setting"><input type="checkbox" id="loopGuard"><span>Detectar bucles en flujos<small>Pausa al repetirse la respuesta en el mismo paso.</small></span></label>
+<label class="setting"><input type="checkbox" id="globalSearch"><span>Ctrl+K abre la búsqueda de la cola<small>Sustituye el atajo de ChatGPT.</small></span></label>
+<label class="setting"><input type="checkbox" id="loopGuard" ><span>Detectar bucles en flujos<small>Pausa al repetirse la respuesta en el mismo paso.</small></span></label>
 <label class="setting"><input type="checkbox" id="localDrafts"><span>Guardar borradores locales<small>Últimos 20 textos del perfil durante 24 h. Sin adjuntos. Desactivar los elimina.</small></span></label>
 <label class="setting"><input type="checkbox" id="channel"><span>Comparar versiones con GitHub<small>Consulta el archivo público de actualizaciones cada 6 h. Requiere permiso opcional para GitHub y su servidor de descargas.</small></span></label>
 <label class="setting"><input type="checkbox" id="decisionsOnly"><span>Omitir sugerencias opcionales<small>Con la pausa ante preguntas activa, permite sugerencias y preguntas retóricas reconocidas.</small></span></label>
@@ -47,6 +48,7 @@
 <dialog id="profile" class="cq-modal"><form id="profile-form">
 <h2 id="profile-title">Perfil</h2>
 <label>Prioridad entre chats<select id="rank"><option value="-1">Baja</option><option value="0">Normal</option><option value="1">Alta</option><option value="2">Urgente</option></select></label>
+<div class="commands"><label>Desde<input id="from-hour" type="time"></label><label>Hasta<input id="to-hour" type="time"></label></div><small>Horario local de envío. Deja ambos vacíos para permitir cualquier hora.</small>
 <label>Proyecto<input id="project" maxlength="100" placeholder="Agrupa chats con el mismo nombre"></label>
 <label>Modelo para nuevos mensajes del gestor<input id="engine" maxlength="150" placeholder="Actual del chat"></label>
 <label>Razonamiento<input id="effort" maxlength="40" placeholder="Actual del chat"></label>
@@ -67,7 +69,7 @@
 <div class="plan-row"><button type="button" id="recent-prompt">Usar mensaje reciente</button></div><div id="prompt-list"></div>
 <details id="md-preview"><summary>Vista previa Markdown</summary><div id="md-content"></div></details><small>Pega texto, imágenes o archivos en el mensaje con Ctrl+V.</small>
 <div id="plan-files"></div><output id="file-progress"></output>
-<small>Variables de plantilla · {{fecha}} · {{hora}} · {{contador}} · {{seleccion}} · {{respuesta}}</small>
+<small>Variables de plantilla · {{campo:nombre}} · {{proyecto}} · {{fecha}} · {{hora}} · {{contador}} · {{seleccion}} · {{respuesta}}</small>
 <div class="plan-grid">
 <label>Adjuntar archivos<input id="plan-upload" type="file" multiple></label>
 <label>Enviar a partir de<input type="datetime-local" id="plan-date"></label>
@@ -91,4 +93,4 @@
 </form>
 </dialog>
 <script src="locale.js"></script><script src="../core/client.js"></script><script src="view.js"></script><script src="planner.js"></script><script src="actions.js"></script><script src="markdown.js"></script><script src="commands.js"></script><script src="more.js"></script><script src="review.js"></script><script src="assist.js"></script><script src="manager.js"></script>
-</body></html>
+<dialog id="outgoing" class="cq-modal"><form method="dialog"><button>Cerrar</button></form><h2>Vista previa</h2><p></p><pre></pre></dialog></body></html>

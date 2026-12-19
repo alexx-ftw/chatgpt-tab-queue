@@ -1,5 +1,5 @@
 import {parseRows} from '../core/imports.mjs';
-import {checkGraph} from '../core/flows.mjs';
+import {checkGraph,simulate} from '../core/flows.mjs';
 const $=id=>document.getElementById(id),{rpc}=CQClient;
 const el=(tag,text='')=>{const e=document.createElement(tag);e.textContent=text;return e;};
 const say=(text,error=false)=>{$('status').textContent=text;$('status').dataset.error=String(error);};
@@ -70,12 +70,12 @@ function library(){
 $('save').onclick=run(async()=>{
  const name=prompt('Nombre de la secuencia')?.trim();if(!name)return;
  if(saved.some(s=>s.name===name)&&!confirm('¿Sustituir la secuencia guardada?'))return;
- const list=[...saved.filter(s=>s.name!==name),{name,nodes:structuredClone(graph),limit:$('limit').value}];
+ const list=[...saved.filter(s=>s.name!==name),{name,nodes:structuredClone(graph),limit:$('limit').value,minutes:$('duration').value,failures:$('failures').value}];
  await chrome.storage.local.set({flowLibrary:list});saved=list;library();$('library').value=String(saved.length-1);say('Secuencia guardada en este navegador.');
 });
 $('library').onchange=()=>{
  const item=saved[$('library').value];
- if(item&&confirm('¿Cargar esta secuencia y sustituir el diseño actual?')){graph=structuredClone(item.nodes);$('limit').value=item.limit;renderGraph();}
+ if(item&&confirm('¿Cargar esta secuencia y sustituir el diseño actual?')){graph=structuredClone(item.nodes);$('limit').value=item.limit;$('duration').value=item.minutes||0;$('failures').value=item.failures||0;renderGraph();}
 };
 $('forget').onclick=run(async()=>{
  const id=$('library').value;if(!id||!confirm('¿Eliminar la secuencia guardada?'))return;
@@ -99,14 +99,33 @@ $('file').onchange=run(async()=>{
  const ext=f.name.split('.').at(-1).toLowerCase();
  markDirty();$('input').value=await f.text();$('format').value=['json','csv'].includes(ext)?ext:ext==='txt'?'lines':'blocks';preview();
 });
+function parameters(nodes){
+ const fields={};
+ for(const n of nodes)for(const [,key] of n.text.matchAll(/\{\{(campo:[^{}]+)\}\}/g)){
+  if(Object.hasOwn(fields,key))continue;
+  const value=prompt(key.slice(6));if(!value?.trim())throw Error('Falta el valor de '+key.slice(6));fields[key]=value;
+ }
+ return {fields,minutes:Number($('duration').value),failures:Number($('failures').value)};
+}
+$('simulate').onclick=run(async()=>{
+ const out=$('trace');out.replaceChildren();
+ const nodes=checkGraph(graph),projects=Object.fromEntries(Object.values(state?.conversations||{}).map(c=>[c.id,c.project]));
+ const trace=simulate({nodes,limit:Number($('limit').value),...parameters(nodes)},$('answers').value.split(/\r?\n---\r?\n/),projects);
+ for(const [i,t] of trace.entries()){
+  const card=el('section');card.className='step';card.append(el('strong','Turno '+(i+1)+' · Paso '+t.step),el('small',t.url),el('pre',t.text));
+  if(t.missing)card.append(el('small','Añade una respuesta para continuar la simulación.'));
+  out.append(card);
+ }
+ say('Simulación local · '+trace.length+' turnos · 0 envíos');
+});
 $('launch').onclick=run(async()=>{
  const at=$('at').value?new Date($('at').value).getTime():0;
  let request,summary;
  if(mode==='flow'){
   const nodes=checkGraph(graph),limit=Number($('limit').value);
-  const targets=nodes.map((n,i)=>(i+1)+'. '+n.url+(n.text.includes('{{respuesta}}')?' · recibe el texto anterior':''));
+  const targets=nodes.map((n,i)=>(i+1)+'. '+n.url+(n.text.includes('{{respuesta')?' · recibe el texto anterior':''));
   summary='¿Iniciar el flujo con un máximo de '+limit+' turnos?\n'+targets.join('\n');
-  request={action:'flow',nodes,limit,at};
+  request={action:'flow',nodes,limit,at,...parameters(nodes)};
  }else{
   const list=rows(),interval=Number($('freq').value==='-1'?$('minutes').value:$('freq').value),times=Number($('times').value),url=$('target').value.trim();
   if(!list.length||!url)throw Error('Falta el destino o el contenido.');
@@ -141,7 +160,20 @@ async function health(){
   const status=state.paused||c.paused?'En pausa':state.stalled?.includes(c.id)?'Sin progreso':w?'Esperando respuesta':j?.notBefore>Date.now()?'Programada':j?.status==='queued'?'En espera':'En revisión o envío';
   item.append(el('strong',c.title+' · '+status),el('span',jobs.length+' pendientes · '+elapsed(Date.now()-Math.min(j?.createdAt||Date.now(),w?.since||Date.now()))+' en cola'+(w?' · '+elapsed(Date.now()-w.since)+' de respuesta':'')));
   if(c.reason)item.append(el('small',c.reason));
-  if(c.paused&&w?.chain){
+  const flow=w?.chain?.step?w.chain:j?.chain?.step?j.chain:null;
+  if(flow){
+   const b=flow.budget;
+   if(flow.blocked&&flow.blocked!==c.reason)item.append(el('small',flow.blocked));
+   item.append(el('small','Último paso confirmado · '+(flow.checkpoint||'ninguno')+' · '+flow.label+(b?' · '+b.errors+' fallos'+(b.deadline?' · Hasta '+new Date(b.deadline).toLocaleString():'') :'')));
+   if(c.paused||flow.blocked){
+    const button=el('button',flow.blocked?'Renovar límites y continuar':'Continuar desde el punto guardado');
+    button.onclick=run(async()=>{
+      if(flow.blocked&&!confirm('¿Renovar tiempo y fallos sin aumentar los turnos restantes?'))return;
+      await rpc('CONTINUE_FLOW',{id:flow.id,cid:c.id,step:flow.step,renew:!!flow.blocked});await health();
+    });item.append(button);
+   }
+  }
+  if(!flow&&c.paused&&w?.chain){
    const resume=el('button','Reanudar esta secuencia');
    resume.onclick=run(async()=>{await rpc('RESUME',{conversationId:c.id});await health();});item.append(resume);
   }
@@ -157,15 +189,23 @@ async function health(){
  const files=new Map(state.jobs.flatMap(j=>j.files.map(f=>[f.id,f.size])));
  $('cost').textContent=m.cycles+' ciclos · '+Math.round(m.ms/Math.max(1,m.cycles))+' ms por ciclo (incluye esperas) · '+CQClient.prettySize([...files.values()].reduce((a,b)=>a+b,0))+' en adjuntos pendientes · '+CQClient.prettySize(bytes)+' de almacenamiento local adicional.';
  $('snapshots').checked=!!state.settings.snapshots;
- const {recoveryStatus}=await chrome.storage.local.get('recoveryStatus');$('saved').textContent=recoveryStatus||'Sin copia disponible.';
+ const {recoveryStatus,recoveryIndex=[]}=await chrome.storage.local.get(['recoveryStatus','recoveryIndex']);
+ const select=$('backup-version'),before=select.value;
+ if(select.dataset.latest!==recoveryIndex[0]){
+  select.replaceChildren(...recoveryIndex.map(x=>new Option(new Date(x).toLocaleString(),x)));
+  if(recoveryIndex.includes(before))select.value=before;
+  select.dataset.latest=recoveryIndex[0]||'';
+ }
+ $('saved').textContent=recoveryStatus||'Sin copia disponible.';
 }
 $('diagnose').onclick=run(async()=>{$('result').textContent=(await rpc('COMPATIBILITY')).join('\n')||'Abre una pestaña de ChatGPT.';});
 $('snapshots').onchange=run(async()=>{
- if(!$('snapshots').checked&&!confirm('¿Desactivar las copias y borrar la última?'))return health();
+ if(!$('snapshots').checked&&!confirm('¿Desactivar las copias y borrar todas las copias guardadas?'))return health();
  await rpc('SNAPSHOTS',{enabled:$('snapshots').checked});await health();
 });
 $('download').onclick=run(async()=>{
- const data=(await chrome.storage.local.get('queueRecovery')).queueRecovery;
+ const {queueRecovery,queueEarlier=[]}=await chrome.storage.local.get(['queueRecovery','queueEarlier']);
+ const at=$('backup-version').value,data=at?[queueRecovery,...queueEarlier].find(x=>x?.createdAt===at):queueRecovery;
  if(!data)throw Error('Todavía no hay una copia estable.');
  const a=el('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));a.download='cola-'+data.createdAt.slice(0,10)+'.cqbackup';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
 });

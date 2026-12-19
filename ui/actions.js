@@ -1,4 +1,5 @@
 (()=>{
+ let lastSelected;
  const $=id=>document.getElementById(id),{rpc}=CQClient;
  const selected=new Set();
  const box=document.createElement('div');box.className='batch';$('queues').before(box);
@@ -42,6 +43,15 @@
    let check=el.querySelector('.batch-check');
    if(!check){
     check=make('input','');check.type='checkbox';check.className='batch-check';check.setAttribute('aria-label','Seleccionar pendiente');
+    check.onclick=e=>{
+     const list=[...$('queues').querySelectorAll('.batch-check:not([hidden])')].filter(n=>n.getClientRects().length);
+     const a=list.indexOf(lastSelected),b=list.indexOf(check);
+     if(e.shiftKey&&a>=0&&b>=0)for(const item of list.slice(Math.min(a,b),Math.max(a,b)+1)){
+      const key=item.closest('[data-job-id]').dataset.jobId;
+      if(check.checked)selected.add(key);else selected.delete(key);
+     }
+     lastSelected=check;
+    };
     check.onchange=()=>{if(check.checked)selected.add(id);else selected.delete(id);sync();};
     el.querySelector('.cq-body').prepend(check);
    }
