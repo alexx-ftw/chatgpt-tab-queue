@@ -20,7 +20,7 @@
  function populate(){
   items.replaceChildren();
   for(const [label,fn] of actions){
-   if(!label.toLowerCase().includes(filter.value.toLowerCase()))continue;
+   if(![label,globalThis.CQTranslate?.(label)||label].some(t=>t.toLowerCase().includes(filter.value.toLowerCase())))continue;
    const b=document.createElement('button');b.textContent=label;
    b.onclick=async()=>{try{await fn();commands.close();}catch(e){$('cmd-error').textContent=e.message;}};
    items.append(b);

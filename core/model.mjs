@@ -54,7 +54,9 @@ export function addJob(s,p,now=Date.now()) {
   let id=s.aliases[t.id]||t.id;
   if(!s.conversations[id]) s.conversations[id]={...t,id,localId:p.target.localId||null,title:String(p.target.title||'Chat nuevo').slice(0,250),paused:false,reason:'',waiting:null,nextCheckAt:0};
   const c=s.conversations[id];
-  const job={id:globalThis.crypto.randomUUID(),requestId:p.requestId||null,conversationId:id,text:p.text,doc:p.doc||null,files:p.files.map(f=>({id:f.id,...(f.signature?{signature:f.signature}:{}),name:f.name,type:f.type||'',size:f.size,lastModified:f.lastModified||0})),sourceTabId:p.sourceTabId,model:p.model||null,options:p.options||[],createdAt:now,status:p.hold?'held':'queued',reason:'',attempt:null};
+  if(p.account&&!c.account)c.account=p.account;
+  const preset=c.defaults;
+  const job={...(p.account||c.account?{account:p.account||c.account}:{}),...(p.anchor?{anchor:p.anchor}:{}),id:globalThis.crypto.randomUUID(),requestId:p.requestId||null,conversationId:id,text:p.text,doc:p.doc||null,files:p.files.map(f=>({id:f.id,...(f.signature?{signature:f.signature}:{}),name:f.name,type:f.type||'',size:f.size,lastModified:f.lastModified||0})),sourceTabId:p.sourceTabId,model:p.model||(preset?.engine||preset?.effort?{engine:preset.engine||null,effort:preset.effort||null}:null),options:p.options||[],createdAt:now,status:p.hold?'held':'queued',reason:'',attempt:null};
   s.jobs.push(job); delete c.completedAt; c.nextCheckAt=0; return job;
 }
 export function markPreparing(s,id,tabId,baseline,now=Date.now()) {
@@ -99,10 +101,13 @@ export function acknowledge(s,id,user,snapshot,now=Date.now()) {
     if(s.helper?.conversationId===old)s.helper.conversationId=cid;
     if(s.helpers?.[old]){const helper=s.helpers[old];delete s.helpers[old];helper.conversationId=cid;helper.url=real.url;s.helpers[cid]=helper;}
   }
+  if(c.pauseAfter){delete c.pauseAfter;c.paused=true;c.reason='Pausa después del envío confirmado.';retainPause(c);}
+  for(const other of s.jobs)if(other.conversationId===cid&&other.anchor===j.attempt.beforeUser)other.anchor=user.id;
   c.lastDelivery={jobId:j.id,receiptId:user.id};
   c.waiting={receiptId:user.id,beforeFinal:j.attempt.beforeFinal,sawBusy:snapshot.state==='busy',since:now};
+  if(j.account)c.waiting.account=j.account;
   if(j.flow)c.waiting.flow=j.flow;
-  if(j.recurrence){c.waiting.cid=cid;c.waiting.recurrence={...j.recurrence,text:j.text,id:j.id};}
+  if(j.recurrence){c.waiting.cid=cid;c.waiting.recurrence={...j.recurrence,text:j.text,id:j.recurrence.id||j.id};}
   c.nextCheckAt=0;
   finishDelivered(s,i,j,c,now);
   return j;

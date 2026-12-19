@@ -392,3 +392,28 @@ test('a verified completed turn triggers exactly one flow step in the other chat
  await steps(f);assert.equal(f.pages.get(8).lastUser.text,'Revisa Resumen');
  assert.equal(f.calls.filter(x=>x[2]==='localSend').length,2);
 });
+test('pause after confirmed delivery retains the second job',async()=>{
+ const f=fixture();f.add();const second=f.add(A,'two');f.s.conversations[A].pauseAfter=true;
+ await steps(f);assert.equal(f.s.conversations[A].paused,true);
+ assert.deepEqual(f.s.jobs.map(j=>j.id),[second.id]);
+});
+test('identity change, missing strict identity, unexpected turn and incomplete answer prevent dispatch',async()=>{
+ for(const guard of ['changed','strict','context','partial']){
+  const f=fixture(),j=f.add(),c=f.s.conversations[A],p=f.pages.get(4);
+  if(guard==='changed'){j.account='first';p.account='other';}
+  if(guard==='strict')c.strictAccount=true;
+  if(guard==='context'){c.guardContext=true;j.anchor='unexpected';}
+  if(guard==='partial')p.interrupted=true;
+  await steps(f);assert.equal(f.s.jobs[0]?.status,'queued',guard);
+  assert.ok(!f.calls.some(x=>['send','localSend','localBegin'].includes(x[2])));
+  if(guard==='context')assert.equal(f.s.jobs[0].contextConflict,'old');
+ }
+});
+test('steering needs a dedicated native action and passes the steer flag through submission',async()=>{
+ const f=fixture(),j=f.add(),p=f.pages.get(4),page=f.io.page;
+ Object.assign(p,{text:'',state:'busy',canSteer:false});
+ await assert.rejects(f.c.steer(j.id,4));
+ p.canSteer=true;const submitted=[];
+ f.io.page=async(id,a)=>{if(['localSend','send'].includes(a.cmd))submitted.push([a.cmd,a.steer]);return page(id,a);};
+ await f.c.steer(j.id,4);assert.deepEqual(submitted,[['localSend',true]]);
+});

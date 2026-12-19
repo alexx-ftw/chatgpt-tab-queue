@@ -55,7 +55,7 @@ export function readyAfter(s,j){
 export function available(s,id){
  const limit=s.settings.parallel;
  if(!limit)return true;
- const active=new Set(Object.values(s.conversations).filter(c=>c.waiting).map(c=>c.id));
+ const active=new Set(Object.values(s.conversations).filter(c=>c.waiting&&!c.waiting.finished).map(c=>c.id));
  for(const j of s.jobs)if(['preparing','submitting','uncertain'].includes(j.status))active.add(j.conversationId);
  return active.has(id)||active.size<limit;
 }

@@ -12,7 +12,7 @@
     try {state=await rpc('GET_STATE');render();}catch(e){report(e);}
     finally {loading=false;if(again){again=false;queueMicrotask(load);}}
   }
-  const editing=()=>$('planner').open||[...views.values()].some(v=>v.list.editing);
+  const editing=()=>!!document.querySelector('dialog[open]')||[...views.values()].some(v=>v.list.editing);
   const activity=()=>rpc('UI_ACTIVITY',{editing:editing()}).catch(()=>{});
   const action=(label,fn,icon)=>V.button(label,fn,icon,report);
   async function refresh(){await load();activity();}
@@ -36,7 +36,7 @@
   function render(){
     if(!state)return;
     $('new-plan').disabled=false;
-    for(const k of ['notifications','unattended','monitor','recovery','archive','compact','floating','badges','duplicates'])$(k).checked=!!state.settings[k];
+    for(const k of ['minimal','notifications','unattended','monitor','recovery','archive','compact','floating','badges','duplicates'])$(k).checked=!!state.settings[k];
     const count=state.jobs.length,totalGroups=new Set(state.jobs.map(j=>j.conversationId)).size;
     const shortcut=state.settings.shortcut||'Tab';
     if(document.activeElement!==$('shortcut'))$('shortcut').value=shortcut;
@@ -55,7 +55,7 @@
     for(const g of groups){
       const c=g.conversation;let v=views.get(c.id);if(!v){v=makeGroup(c);views.set(c.id,v);}v.c=c;
       v.node.dataset.tone=g.all.some(j=>V.phase(j).attention)?'review':state.paused||c.paused?'paused':'active';
-      V.text(v.title,c.title||'Conversación');
+      V.text(v.title,(c.project?c.project+' · ':'')+(c.title||'Conversación'));
       const filtered=g.jobs.length!==g.all.length;
       V.text(v.sub,`${filtered?`${g.jobs.length} de ${g.all.length}`:g.all.length} pendiente${g.all.length===1?'':'s'} · ${V.queueStatus(c,g.all,{paused:state.paused})}`);
       const samples=(c.responseTimes||[]).filter(n=>n>0&&n<86400000).sort((a,b)=>a-b);
@@ -68,7 +68,7 @@
       v.clear.disabled=!g.all.length;
       const note=v.pause.disabled?'Cola en pausa. Revisa los mensajes marcados para continuar.':g.all.some(j=>j.reason===c.reason)?'':c.reason;
       V.text(v.note,note||'');v.note.hidden=!note;
-      const positions=new Map(g.all.map((j,i)=>[j.id,i]));v.list.update(g.jobs,{all:g.all,filtered,paused:state.paused||c.paused,positions});nodes.push(v.node);
+      const positions=new Map(g.all.map((j,i)=>[j.id,i]));v.list.update(g.jobs,{waitReason:note||(c.waiting?'Respuesta en curso':''),all:g.all,filtered,paused:state.paused||c.paused,positions});nodes.push(v.node);
     }
     // Keep filtered groups cached without touching their row identity. Their data
     // is reconciled against durable state again before they are shown.
@@ -78,7 +78,7 @@
       const waiting=Object.values(state.conversations).filter(c=>c.waiting).length;
       V.text(emptyText,filtered?'Prueba otra búsqueda o cambia el filtro. Tus mensajes siguen en la cola.':waiting?`${waiting} respuesta${waiting===1?' sigue':'s siguen'} en curso o pendiente de comprobar. No quedan mensajes en cola.`:'Escribe en ChatGPT y pulsa Tab para guardar tu siguiente mensaje.');reset.hidden=!filtered;nodes.push(empty);
     }
-    V.sync($('queues'),nodes);CQActions(state,refresh,report);CQCommands(state);renderBackups();
+    V.sync($('queues'),nodes);CQActions(state,refresh,report);CQMore(state,refresh,report);CQCommands(state);renderBackups();
     if(state.reason&&$('notice-wrap').hidden)notice(state.reason);
   }
   function renderBackups(){
@@ -102,6 +102,10 @@
       row.append(V.el('strong',status),V.el('span',state.conversations[cid]?.title||'Conversación'),V.el('time',date.toLocaleString('es-ES',{dateStyle:'short',timeStyle:'short'})));
       return row;
     });
+    $('event-list').replaceChildren(...(state.events||[]).slice(0,100).map(e=>{
+      const phase={held:'Captura',queued:'En cola',preparing:'Preparación',submitting:'Confirmando',uncertain:'Envío incierto',error:'Error',sent:'Enviado',removed:'Retirado'};
+      return V.el('li',new Date(e.at).toLocaleTimeString()+' · '+(phase[e.event]||'Cambio')+' · '+(state.conversations[e.cid]?.title||e.id.slice(0,8)));
+    }));
     $('activity-list').replaceChildren(...(rows.length?rows:[V.el('li','Todavía no hay actividad.')]));
   }
   function activityOpen(open){
@@ -134,7 +138,7 @@
     const result=await rpc('COMPATIBILITY');
     V.text($('compat-result'),result.length?result.map((r,i)=>(i+1)+'. '+r).join('\n'):'Abre ChatGPT para comprobar el editor.');
   });
-  for(const key of ['notifications','unattended','monitor','recovery','archive','compact','floating','badges','duplicates'])$(key).onchange=async()=>{
+  for(const key of ['minimal','notifications','unattended','monitor','recovery','archive','compact','floating','badges','duplicates'])$(key).onchange=async()=>{
     const checked=$(key).checked;
     try{
       if(key==='notifications'&&checked&&!await chrome.permissions.request({permissions:['notifications']}))throw Error('Permiso de notificaciones no concedido.');

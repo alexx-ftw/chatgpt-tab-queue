@@ -49,3 +49,8 @@ test('retry requires a generation error and rejects unrelated buttons',()=>{
  assert.equal(page(turn(body+error+retry)).page().recovery,'retry');
  assert.equal(page(turn(body+'<div role="alert">Payment failed</div>'+retry)).page().recovery,null);
 });
+test('explicit truncation applies only to the latest turn',()=>{
+ const cut=turn(prompt('one','hello')+final('end')+'<span data-finish-reason="length">Truncated</span>');
+ assert.equal(page(cut).page().interrupted,true);
+ assert.equal(page(cut+turn(prompt('two','new')+final('ok'))).page().interrupted,false);
+});

@@ -31,6 +31,7 @@
  function nativeCaptured(key=target().id){if(!nativeFiles.has(key))nativeFiles.set(key,[]);return nativeFiles.get(key);}
  const element=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
  function button(label,action,icon){
+  label=globalThis.CQTranslate?.(label)||label;
   const b=element('button',icon||label);b.type='button';b.title=label;b.setAttribute('aria-label',label);
   b.addEventListener('click',()=>Promise.resolve().then(action).catch(e=>notify(e.message)));return b;
  }
@@ -103,6 +104,7 @@
     const collapsed=!list.hidden;
     if(collapsed&&jobList.editing){notify('Guarda o cancela la edición antes de plegar la cola.');return;}
     applyFold(collapsed);
+    if(state?.settings?.minimal){host.dataset.manual=String(!collapsed);return;}
     try{await rpc('SETTINGS',{folded:collapsed});}
     catch(e){applyFold(!collapsed);throw e;}
    },'fold');
@@ -153,10 +155,26 @@
   statusNode.dataset.tone=jobs.some(j=>['held','uncertain','error'].includes(j.status))?'review':paused?'paused':'active';
   V.text(statusNode,jobs.length?`${jobs.length} en cola · ${V.queueStatus(c,jobs,{paused:state.paused,busy:snap.state==='busy'})}`:'Edición sin guardar');
   const pause=V.pauseAction(c,state.paused,true);
+  if(globalThis.CQTranslate){pause.label=CQTranslate(pause.label);V.text(statusNode,CQTranslate(statusNode.textContent));}
   pauseButton.title=pause.label;pauseButton.setAttribute('aria-label',pause.label);setIcon(pauseButton,pause.icon);pauseButton.disabled=!pause.global&&V.reviewBlocksResume(c,jobs);
   if(pauseButton.disabled)pauseButton.title='Revisa los mensajes marcados antes de reanudar';
   clearButton.disabled=saving||!state.jobs.length;
   jobList.update(jobs,{paused});
+  for(const row of list.querySelectorAll('[data-job-id]')){
+   const j=jobs[0],show=snap.canSteer&&!paused&&!c?.waiting&&!snap.text&&j?.id===row.dataset.jobId&&j.status==='queued'&&!j.files.length&&!j.chain&&!j.link&&!j.run&&!j.after&&!j.boundReply&&!(j.notBefore>Date.now());
+   let b=row.querySelector('.cq-steer');
+   if(show&&!b){
+    b=button('Redirigir respuesta',async()=>{if(confirm('¿Usar el primer pendiente como instrucción en la respuesta actual?'))await rpc('STEER',{id:j.id});});b.className='cq-steer';row.querySelector('.cq-body').append(b);
+   }else if(!show)b?.remove();
+  }
+  if(state.settings.minimal&&!hasEdit&&!paused&&!snap.canSteer&&jobs.every(j=>j.status==='queued')&&!c?.reason){
+   const fold=shadow.querySelector('[aria-controls="cq-items"]');
+   if(fold&&!host.dataset.minimal){host.dataset.minimal='true';if(!list.hidden)fold.click();}
+   V.text(statusNode,String(jobs.length));
+  }else if(host.dataset.minimal){
+   delete host.dataset.minimal;
+   if(list.hidden){list.hidden=false;const fold=shadow.querySelector('[aria-controls="cq-items"]');fold?.setAttribute('aria-expanded','true');}
+  }
   const annotationWait=!saving&&!paused&&jobs.some(j=>j.status==='queued')&&snap.attachments.annotationError;
   const reason=V.reviewBlocksResume(c,jobs)?'Cola en pausa. Revisa los mensajes marcados para continuar.':String(annotationWait?'La cola espera: el borrador contiene anotaciones nativas y se conserva intacto.':c?.reason||'');V.text(noticeNode,reason.startsWith('Esperando al navegador:')?'Reconectando con el chat. Los mensajes siguen guardados.':reason);noticeNode.title=reason;noticeNode.hidden=list.hidden||!reason;
  }
@@ -168,13 +186,13 @@
    const snap=await rpc('CAPTURE',trigger?.attachments?.annotationCaptureAvailable?{annotationCapture:true,expectedRoute:trigger.route,expectedLocalId:trigger.localId,sourceText:trigger.text,annotationCount:trigger.attachments.annotationCount}:{}),t=target(snap);
    if(expected&&(t.id!==expected.id||snap.text!==expected.text||snap.attachments.count))throw Error('El borrador cambió. No se encoló la sugerencia.');
    if(snap.oldUserscript)throw Error('Desactiva el userscript anterior y recarga ChatGPT antes de encolar.');
-   const native=globalThis.CQSelectCapturedFiles(snap.attachments,nativeCaptured(t.id));
+   const native=globalThis.CQSelectCapturedFiles(snap.attachments,nativeFiles.get(t.id)||[]);
    const queueText=snap.queueText??snap.text,queueDoc=Object.hasOwn(snap,'queueDoc')?snap.queueDoc:snap.doc;
    if(!clean(queueText)&&!native.length)return;
    // Snapshot first. Never prevent typing, Enter, paste, menus or native attachment selection.
    if(state?.settings?.duplicates&&state.jobs.some(j=>j.conversationId===t.id&&j.text===queueText&&j.files.length===native.length&&j.files.every((f,i)=>f.name===native[i].name&&f.size===native[i].size))&&!confirm('Ya hay un mensaje igual en esta cola. ¿Encolarlo otra vez?'))return;
    for(const file of native)uploaded.push(await storeFile(file,(n,total)=>notify(file.name+' · '+Math.round(n/total*100)+' % guardado')));
-   const answer=await rpc('ENQUEUE',{requestId:crypto.randomUUID(),target:t,text:queueText,doc:queueDoc,model:snap.model,options:snap.options||[],fileIds:uploaded.map(f=>f.id)});jobId=answer.id;
+   const answer=await rpc('ENQUEUE',{requestId:crypto.randomUUID(),target:t,account:snap.account,anchor:snap.lastUser?.id,text:queueText,doc:queueDoc,model:snap.model,options:snap.options||[],fileIds:uploaded.map(f=>f.id)});jobId=answer.id;
    await rpc('CLEAR_COMPOSER',{jobId,sourceText:snap.text,sourceDoc:snap.doc,selectedTexts:snap.attachments.selections||[],annotationEntries:snap.attachments.annotationEntries||[],nativeFiles:native.map(f=>({name:f.name,type:f.type,size:f.size}))});
    let empty=false;
    for(let n=0;n<20;n++){
@@ -183,7 +201,7 @@
     await new Promise(r=>setTimeout(r,100));
    }
    if(!empty)throw Error('El borrador cambió durante el guardado. El pendiente está conservado pero no se enviará hasta que lo revises.');
-   await rpc('RELEASE',{id:jobId});nativeFiles.set(t.id,[]);seenCards.delete(t.id);
+   await rpc('RELEASE',{id:jobId});nativeFiles.delete(t.id);seenCards.delete(t.id);
   }catch(e){
    notify(e.message);if(!jobId)for(const f of uploaded)await rpc('FILE_DELETE',{id:f.id}).catch(()=>{});
   }finally{saving=false;await rpc('CAPTURE_END').catch(()=>{});signature='';await refresh();}
@@ -198,7 +216,7 @@
     files.push(new File(parts,f.name,{type:f.type,lastModified:f.lastModified}));
    }
    if(task.cancelled)throw Error('Subida cancelada.');
-   const fresh=globalThis.CQPage({cmd:'inspect',frameToken:m.frameToken});if(!fresh.ready||(!m.conversationId.startsWith('draft:')&&fresh.pathId!==m.conversationId)||fresh.attachments.count||fresh.attachments.unsupported)throw Error('El editor cambió o contiene otros adjuntos.');
+   const fresh=globalThis.CQPage({cmd:'inspect',frameToken:m.frameToken});if(!fresh.ready||fresh.accountConflict||(m.account&&fresh.account!==m.account)||(!m.conversationId.startsWith('draft:')&&fresh.pathId!==m.conversationId)||fresh.attachments.count||fresh.attachments.unsupported)throw Error('El editor cambió o contiene otros adjuntos.');
    let targetDocument=document;
    if(m.frameToken){
     const frame=[...document.querySelectorAll('iframe[data-cq-frame-token]')].find(f=>f.getAttribute('data-cq-frame-token')===m.frameToken);
@@ -281,7 +299,7 @@
   if(snap.attachments.annotationError&&!snap.attachments.annotationCaptureAvailable){if(!e.repeat)notify(snap.attachments.annotationError);return;}
   e.preventDefault();e.stopImmediatePropagation();capturedTab=true;if(!e.repeat)enqueue(snap);
  },true);
- listen(document,'keyup',e=>{if(e.key==='Tab'||e.key==='Enter')capturedTab=false;},true);
+ listen(document,'keyup',e=>{if(e.key==='Tab'||e.key==='Enter'||e.key.toLowerCase()==='q')capturedTab=false;},true);
  listen(window,'blur',()=>{capturedTab=false;pendingSuggestion=null;});
  listen(document,'input',e=>{if(pendingSuggestion?.editor===e.target)pendingSuggestion=null;},true);
  listen(document,'compositionstart',()=>{composing=true;},true);
@@ -312,6 +330,8 @@
   // State invalidations are best-effort. Recover from a missed notification on
   // navigation/visibility and on the existing five-second heartbeat.
   if(force||!state){await refresh();if(disposed||!state)return;}const snap=inspect(),t=target(snap);
+  for(const [id,drafts] of uiDrafts)if(id!==t.id&&!drafts.size)uiDrafts.delete(id);
+  for(const [id,card] of seenCards)if(id!==t.id&&!nativeFiles.has(id)&&!card.capturedAt)seenCards.delete(id);
   const seen=seenCards.get(t.id)||{};
   if(snap.attachments.count)seenCards.set(t.id,{...seen,hadCards:true});
   else if(seen.hadCards&&!saving&&Date.now()-(seen.capturedAt||0)>1500){nativeFiles.delete(t.id);seenCards.delete(t.id);}

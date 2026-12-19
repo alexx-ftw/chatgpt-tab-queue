@@ -86,3 +86,16 @@ button,.button-link{font:13px/1.35 var(--q-font);display:inline-flex;align-items
 #command-list button,#prompt-list button{justify-content:flex-start;text-align:left;overflow-wrap:anywhere;white-space:normal}
 #md-content,#prompt-list{overflow:auto;max-height:210px;overflow-wrap:anywhere}
 #md-content pre{white-space:pre-wrap}
+.more-controls{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:5px 0}
+.more-controls button,.snooze,.studio-nav button,#project-filter{background:transparent;color:var(--muted);font:12px var(--q-font);border:1px solid var(--line);border-radius:8px;min-height:26px;padding:4px 8px;max-width:100%;cursor:pointer}
+.snooze{margin-inline:4px}.snooze option,#project-filter option{color:var(--fg);background:var(--panel)}
+.more-controls button[aria-pressed=true]{color:var(--warning);background:var(--soft)}
+.cq-modal{width:min(94vw,540px);max-height:88vh;overflow:auto;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:18px;padding:20px;overflow-wrap:anywhere}
+.cq-modal::backdrop{background:#0007;backdrop-filter:blur(3px)}
+.cq-modal label{display:grid;gap:6px;margin:12px 0;font-size:14px}
+.cq-modal label.setting{display:flex;align-items:center;gap:10px}
+.cq-modal input:not([type=checkbox]){background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:9px;padding:10px;min-width:0;width:100%}
+.cq-modal p,#event-list,#other-hits{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+#merge-output pre,#preview-text{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);border-radius:10px;padding:12px}
+#merge-output,#event-list,#other-hits{max-height:52vh;overflow:auto}
+.studio-nav{align-items:center}
