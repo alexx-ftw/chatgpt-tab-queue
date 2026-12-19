@@ -485,3 +485,20 @@ test('parallel nodes wait for both verified replies in reverse order and send th
  Object.assign(f.pages.get(4),{state:'idle',finalId:'a'});await steps(f,30);
  assert.deepEqual(sent,['A','B','result4 + result8']);
 });
+test('a dependent in the first chat never passes its parent or sends before the second reply',async()=>{
+ const {startNetwork}=await import('../core/network.mjs'),f=fixture();
+ const a='https://chatgpt.com/c/'+A,b='https://chatgpt.com/c/'+B;
+ startNetwork(f.s,{nodes:[{url:a,text:'A',deps:[]},{url:b,text:'B',deps:[]},{url:a,text:'{{respuesta_1}} + {{respuesta_2}}',deps:[1,2]}]},0);
+ const [first,,last]=f.s.jobs;
+ await assert.rejects(f.c.move(last.id,first.id),/orden/);
+ await assert.rejects(f.c.move(first.id,last.id),/orden/);
+ const normal=f.io.page;
+ f.io.page=(tab,args)=>args.cmd==='readReply'?{id:args.finalId,text:'result'+tab}:normal(tab,args);
+ await steps(f);Object.assign(f.pages.get(4),{state:'idle',finalId:'a'});await steps(f);
+ assert.equal(f.calls.filter(x=>x[2]==='localSend').length,2);
+ assert.deepEqual(f.s.jobs[0].flow.pending,[2]);assert.equal(f.s.jobs[0].editRevision,1);
+ f.s.paused=true;Object.assign(f.pages.get(8),{state:'idle',finalId:'b'});await steps(f);
+ assert.deepEqual(f.s.jobs[0].flow.pending,[2]);
+ await f.c.resume();await steps(f);
+ assert.equal(f.calls.filter(x=>x[2]==='localSend').length,3);
+});

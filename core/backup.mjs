@@ -89,6 +89,10 @@ async function verified(data){
  return incoming;
 }
 export async function importBackup(data){
+ if(globalThis.navigator?.locks)return navigator.locks.request('cq-import-or-recover',()=>installBackup(data));
+ return installBackup(data);
+}
+async function installBackup(data){
  const incoming=await verified(data);
  const db=await openDB(),tx=db.transaction(['meta','files','parts'],'readwrite'),end=done(tx);
  try{
@@ -103,6 +107,9 @@ export async function importBackup(data){
 // Stage fresh attachment IDs, then publish only one held job through the
 // coordinator. A failed restore cannot overwrite a live attachment.
 export async function recoverOne(data,id,change){
+ return navigator.locks.request('cq-import-or-recover',()=>restoreHeld(data,id,change));
+}
+async function restoreHeld(data,id,change){
  const job=data.state.jobs.find(j=>j.id===id);
  if(!job)throw Error('Esta copia ha cambiado.');
  const ids=new Set(job.files.map(f=>f.id));

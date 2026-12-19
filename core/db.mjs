@@ -52,6 +52,8 @@ export function changeState(fn,attachments){
     if(attachments){
       const db=await openDB(),tx=db.transaction(['meta','files','parts'],'readwrite'),end=done(tx);
       try{
+        const live=await request(tx.objectStore('meta').get('state'));
+        if((live?.revision??0)!==s.revision-1)throw Error('La cola cambió antes de recuperar el mensaje. Actualiza la vista.');
         for(const f of attachments.files)tx.objectStore('files').add(f);
         for(const p of attachments.parts)tx.objectStore('parts').add(p);
         tx.objectStore('meta').put(s,'state');await end;

@@ -2,7 +2,7 @@ import {compile} from '../core/network.mjs';
 const $=id=>document.getElementById(id),el=(tag,text)=>{const e=document.createElement(tag);e.textContent=text;return e;};
 const blank=()=>({deps:[],text:'',url:'',when:'',negative:false});
 let nodes=[blank(),blank(),{...blank(),deps:[1,2],text:'Compara ambas respuestas.\n\n{{respuesta_1}}\n\n{{respuesta_2}}'}],selected=0;
-let saved=[],titles=new Map(),requestId=crypto.randomUUID(),dirty=false;
+let saved=[],originalVars='',titles=new Map(),requestId=crypto.randomUUID(),dirty=false;
 function status(text,error=false){$('status').textContent=text;$('status').dataset.error=String(error);}
 const run=fn=>async()=>{try{await fn();}catch(e){status(e.message,true);}};
 function change(){dirty=true;requestId=crypto.randomUUID();status('');}
@@ -58,16 +58,23 @@ function variables(){
  return result;
 }
 $('variables').oninput=change;
-$('persist').onclick=run(async()=>{variables();await chrome.storage.local.set({networkVars:$('variables').value});status('Variables guardadas.');});
+async function write(key,before,value){
+ await navigator.locks.request('cq-network-settings',async()=>{
+  const existing=(await chrome.storage.local.get(key))[key]??(key==='networks'?[]:'');
+  if(JSON.stringify(existing)!==JSON.stringify(before))throw Error('Hay cambios en otra ventana. Conserva tu texto y recarga antes de guardar.');
+  await chrome.storage.local.set({[key]:value});
+ });
+}
+$('persist').onclick=run(async()=>{variables();const value=$('variables').value;await write('networkVars',originalVars,value);originalVars=value;status('Variables guardadas.');});
 function library(){$('library').replaceChildren(new Option('Abrir diseño…',''),...saved.map((s,i)=>new Option(s.name,String(i))));}
 $('save').onclick=run(async()=>{
  const name=prompt('Nombre del diseño')?.trim();if(!name)return;
  if(saved.some(x=>x.name===name)&&!confirm('¿Sustituir el diseño?'))return;
  const next=[{name,nodes:structuredClone(nodes)},...saved.filter(x=>x.name!==name)];
- await chrome.storage.local.set({networks:next});saved=next;library();$('library').value='0';dirty=false;status('Diseño guardado.');
+ await write('networks',saved,next);saved=next;library();$('library').value='0';dirty=false;status('Diseño guardado.');
 });
 $('library').onchange=()=>{const s=saved[$('library').value];if(!s||dirty&&!confirm('¿Descartar cambios y cargar este diseño?'))return;nodes=structuredClone(s.nodes);selected=0;change();dirty=false;render();};
-$('forget').onclick=run(async()=>{const s=saved[$('library').value];if(!s||!confirm('¿Eliminar '+s.name+'?'))return;saved=saved.filter(x=>x!==s);await chrome.storage.local.set({networks:saved});library();});
+$('forget').onclick=run(async()=>{const s=saved[$('library').value];if(!s||!confirm('¿Eliminar '+s.name+'?'))return;const next=saved.filter(x=>x!==s);await write('networks',saved,next);saved=next;library();});
 $('launch').onclick=run(async()=>{
  const vars=variables(),plan=compile(nodes,vars);
  if($('launch').dataset.sent===requestId){
@@ -86,7 +93,7 @@ $('launch').onclick=run(async()=>{
 new ResizeObserver(lines).observe($('canvas'));
 render();
 run(async()=>{
- const data=await chrome.storage.local.get(['networkVars','networks']);saved=data.networks||[];library();if(!dirty)$('variables').value=data.networkVars||'';
+ const data=await chrome.storage.local.get(['networkVars','networks']);saved=data.networks||[];library();originalVars=data.networkVars||'';if(!dirty)$('variables').value=originalVars;
  const s=await CQClient.rpc('GET_STATE');
  for(const c of Object.values(s.conversations))if(!c.isNew&&c.kind!=='dot'){titles.set(c.url,c.title);$('chats').append(new Option(c.title,c.url));}
  draw();

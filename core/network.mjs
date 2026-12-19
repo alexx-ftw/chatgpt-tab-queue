@@ -45,17 +45,21 @@ export function completeNode(s,w,snap,reply){
  for(const j of s.jobs){
   const next=j.flow;
   if(!next?.network||next.id!==f.id||!next.pending.includes(f.step)||next.stopped)continue;
-  if(j.status!=='queued'||j.attempt||s.conversations[j.conversationId].editPause||w.account&&j.account&&j.account!==w.account)throw Error('Revisa el destino del nodo '+next.step+'.');
+  const stop=reason=>apply.push(()=>{next.stopped=reason;next.answers={};j.editRevision=(j.editRevision||0)+1;});
+  if(j.status!=='queued'||j.attempt||s.conversations[j.conversationId].editPause||w.account&&j.account&&j.account!==w.account){
+   stop('Destino en revisión. Cancela y vuelve a crear esta rama.');continue;
+  }
   const pending=next.pending.filter(x=>x!==f.step),answers={...next.answers};
   const stopped=next.when&&reply.text.toLowerCase().includes(next.when.toLowerCase())===next.negative?'Condición no cumplida por el nodo '+f.step:'';
   if(j.text.includes('{{respuesta_'+f.step+'}}'))answers[f.step]=reply.text;
   let size=j.text.length;
-  const text=pending.length||stopped?j.text:j.text.replace(/\{\{respuesta_(\d+)\}\}/g,(token,key)=>{
+  let text;
+  try{text=pending.length||stopped?j.text:j.text.replace(/\{\{respuesta_(\d+)\}\}/g,(token,key)=>{
    const value=answers[key];
    if(!value||(size+=value.length-token.length)>2000000)throw Error('Revisa las variables del nodo '+next.step+'.');
    return value;
-  });
-  apply.push(()=>{j.text=text;if(w.account)j.account=w.account;
+  });}catch(e){stop(e.message);continue;}
+  apply.push(()=>{j.editRevision=(j.editRevision||0)+1;j.text=text;if(w.account)j.account=w.account;
    Object.assign(next,{pending,answers:pending.length&&!stopped?answers:{},stopped,checkpoint:{step:f.step,receiptId:w.receiptId,finalId:snap.finalId}});
   });
  }
