@@ -4,7 +4,7 @@
  if(previous?.version===VERSION)return;previous?.dispose?.();
  let disposed=false,observer=null,interval=null;const listeners=[];
  function listen(target,type,fn,opts){target.addEventListener(type,fn,opts);listeners.push(()=>target.removeEventListener(type,fn,opts));}
- globalThis.__CQ2Content={version:VERSION,dispose(){disposed=true;for(const remove of listeners)remove();observer?.disconnect();clearInterval(interval);clearTimeout(refreshTimer);clearTimeout(heartbeatTimer);clearTimeout(toastTimer);jobList?.dispose();host?.remove();toast?.remove();for(const task of uploads.values())task.cancelled=true;try{chrome.runtime.onMessage.removeListener(onRuntimeMessage);}catch{}},nativeFiles:previous?.nativeFiles||new Map(),uiDrafts:previous?.uiDrafts||new Map()};
+ globalThis.__CQ2Content={version:VERSION,dispose(){disposed=true;for(const remove of listeners)remove();observer?.disconnect();clearInterval(interval);clearTimeout(refreshTimer);clearTimeout(heartbeatTimer);clearTimeout(toastTimer);document.querySelectorAll('[data-cq-count]').forEach(n=>n.remove());jobList?.dispose();host?.remove();toast?.remove();for(const task of uploads.values())task.cancelled=true;try{chrome.runtime.onMessage.removeListener(onRuntimeMessage);}catch{}},nativeFiles:previous?.nativeFiles||new Map(),uiDrafts:previous?.uiDrafts||new Map()};
  const {rpc,storeFile,prettySize}=globalThis.CQClient;
  const FORM='form[data-chatgpt-composer],form[data-thread-find-composer][data-composer-placement="thread"],form[data-type="unified-composer"],[data-role="composer"]';
  const EDITOR='[data-composer-markdown][contenteditable="true"],#prompt-textarea[contenteditable="true"],textarea#prompt-textarea,.ProseMirror[contenteditable="true"][role="textbox"],[data-testid="prompt-textarea"][contenteditable="true"][role="textbox"]';
@@ -102,6 +102,16 @@
     catch(e){applyFold(!collapsed);throw e;}
    },'fold');
    fold.setAttribute('aria-expanded','true');fold.setAttribute('aria-controls','cq-items');
+   statusNode.onpointerdown=e=>{
+    if(!state.settings.floating||e.button!==0)return;
+    const rect=host.getBoundingClientRect();statusNode.setPointerCapture(e.pointerId);
+    statusNode.onpointermove=m=>{
+     host.style.left=Math.max(0,Math.min(innerWidth-host.offsetWidth,rect.left+m.clientX-e.clientX))+'px';
+     host.style.top=Math.max(0,Math.min(innerHeight-40,rect.top+m.clientY-e.clientY))+'px';
+     host.style.bottom='auto';host.style.right='auto';
+    };
+    statusNode.onlostpointercapture=()=>{statusNode.onpointermove=null;};
+   };
    bar.append(fold,statusNode,pauseButton,all,clearButton);list=element('div',undefined,'list');list.id='cq-items';noticeNode=element('div','','queue-notice');noticeNode.hidden=true;panel.append(bar,list,noticeNode);shadow.append(style,V.style(),panel);
    if(state?.settings?.folded&&!uiDrafts.get(cid)?.size)applyFold(true);
    if(!uiDrafts.has(cid))uiDrafts.set(cid,new Map());
@@ -115,9 +125,23 @@
   const snap=inspect(),key=target(snap).id,cid=state.aliases[key]||key,c=state.conversations[cid],jobs=state.jobs.filter(j=>j.conversationId===cid);
   // Only pending queues are shown. Keep an actively edited, concurrently removed
   // item available for copying rather than silently destroying unsaved user text.
+  for(const row of document.querySelectorAll('[data-sidebar-chatgpt-conversation-key]')){
+   const id=row.querySelector('a[href*="/c/"]')?.getAttribute('href')?.match(/\/c\/([^/?#]+)/)?.[1];
+   const count=state.settings.badges&&id?state.jobs.filter(j=>j.conversationId===id).length:0;
+   let badge=row.querySelector('[data-cq-count]');
+   if(!count){badge?.remove();continue;}
+   if(!badge){badge=element('span');badge.dataset.cqCount='';badge.style.cssText='display:inline-block;background:#24695c;color:white;border-radius:20px;padding:1px 7px;font:12px system-ui;pointer-events:none';row.append(badge);}
+   if(badge.textContent!==String(count))badge.textContent=String(count);
+  }
   const hasEdit=uiDrafts.get(cid)?.size>0;
   if(state.isHelper||(!jobs.length&&!hasEdit)){unmount();return;}
   if(!document.body||!mount(cid))return;
+  if(!!state.settings.floating!==host.hasAttribute('data-float')){
+   host.toggleAttribute('data-float',!!state.settings.floating);
+   host.style.cssText=state.settings.floating?'display:block;position:fixed;right:16px;bottom:110px;width:min(420px,94vw);max-width:96vw;min-width:min(280px,90vw);min-height:70px;max-height:80vh;overflow:auto;resize:both;z-index:45':'display:block;min-width:0;width:100%;margin:0;position:relative;z-index:4';
+   statusNode.style.cursor=state.settings.floating?'move':'';
+  }
+  list.style.maxHeight=state.settings.compact?'110px':state.settings.floating?'none':'';
   const V=globalThis.CQView,paused=state.paused||c?.paused;
   statusNode.dataset.working=String(snap.state==='busy'||!!c?.waiting);
   statusNode.dataset.tone=jobs.some(j=>['held','uncertain','error'].includes(j.status))?'review':paused?'paused':'active';
@@ -142,7 +166,8 @@
    const queueText=snap.queueText??snap.text,queueDoc=Object.hasOwn(snap,'queueDoc')?snap.queueDoc:snap.doc;
    if(!clean(queueText)&&!native.length)return;
    // Snapshot first. Never prevent typing, Enter, paste, menus or native attachment selection.
-   for(const file of native)uploaded.push(await storeFile(file));
+   if(state?.settings?.duplicates&&state.jobs.some(j=>j.conversationId===t.id&&j.text===queueText&&j.files.length===native.length&&j.files.every((f,i)=>f.name===native[i].name&&f.size===native[i].size))&&!confirm('Ya hay un mensaje igual en esta cola. ¿Encolarlo otra vez?'))return;
+   for(const file of native)uploaded.push(await storeFile(file,(n,total)=>notify(file.name+' · '+Math.round(n/total*100)+' % guardado')));
    const answer=await rpc('ENQUEUE',{requestId:crypto.randomUUID(),target:t,text:queueText,doc:queueDoc,model:snap.model,options:snap.options||[],fileIds:uploaded.map(f=>f.id)});jobId=answer.id;
    await rpc('CLEAR_COMPOSER',{jobId,sourceText:snap.text,sourceDoc:snap.doc,selectedTexts:snap.attachments.selections||[],annotationEntries:snap.attachments.annotationEntries||[],nativeFiles:native.map(f=>({name:f.name,type:f.type,size:f.size}))});
    let empty=false;
@@ -162,7 +187,7 @@
    const files=[];
    for(const f of m.files){const parts=[];let total=0,index=0;
     // Even an empty file checks the live lease before touching the helper input.
-    do{if(task.cancelled)throw Error('Subida cancelada.');const encoded=await rpc('FILE_READ',{jobId:m.jobId,token:m.token,frameToken:m.frameToken,fileId:f.id,index:index++});if(encoded===null)break;const raw=atob(encoded),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));parts.push(bytes);total+=bytes.length;}while(total<f.size);
+    do{if(task.cancelled)throw Error('Subida cancelada.');const encoded=await rpc('FILE_READ',{jobId:m.jobId,token:m.token,frameToken:m.frameToken,fileId:f.id,index:index++});if(encoded===null)break;const raw=atob(encoded),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));parts.push(bytes);total+=bytes.length;if(f.size)notify(f.name+' · '+Math.round(total/f.size*100)+' % preparado');}while(total<f.size);
     if(total!==f.size)throw Error('No se pudo recuperar el archivo completo: '+f.name);
     files.push(new File(parts,f.name,{type:f.type,lastModified:f.lastModified}));
    }
@@ -210,7 +235,10 @@
  }
  listen(document,'keydown',e=>{
   const shortcut=state?.settings?.shortcut||'Tab';
-  const matches=shortcut==='Alt+Enter'?e.key==='Enter'&&e.altKey&&!e.ctrlKey&&!e.shiftKey:
+  const matches=shortcut==='Ctrl+Enter'?e.key==='Enter'&&e.ctrlKey&&!e.shiftKey&&!e.altKey:
+   shortcut==='Alt+Q'?e.key.toLowerCase()==='q'&&e.altKey&&!e.shiftKey&&!e.ctrlKey:
+   shortcut==='Ctrl+Shift+Q'?e.key.toLowerCase()==='q'&&e.ctrlKey&&e.shiftKey&&!e.altKey:
+   shortcut==='Alt+Enter'?e.key==='Enter'&&e.altKey&&!e.ctrlKey&&!e.shiftKey:
    shortcut==='Ctrl+Shift+Enter'?e.key==='Enter'&&e.ctrlKey&&e.shiftKey&&!e.altKey:
    e.key==='Tab'&&!e.shiftKey&&!e.ctrlKey&&!e.altKey;
   if(!matches||e.metaKey||e.defaultPrevented||e.isComposing||composing||state?.isHelper)return;

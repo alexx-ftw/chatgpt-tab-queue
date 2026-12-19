@@ -24,8 +24,11 @@ export function validateBackup(data){
   c.isNew=target.isNew;
   if(target.kind)c.kind=target.kind;else delete c.kind;
  }
- s.settings.notifications=false;s.settings.unattended=false;
+ s.settings.recovery=false;s.settings.archive=false;s.settings.monitor=false;
+ s.settings.parallel=0;s.settings.notifications=false;s.settings.unattended=false;
  for(const j of s.jobs){
+  if(j.after&&(!s.conversations[j.after]||typeof j.after!=='string'||j.after===j.conversationId))throw Error('Dependencia de chat no válida.');
+  if(j.run&&(!Number.isInteger(j.run.index)||!Number.isInteger(j.run.count)||j.run.index<2||j.run.index>j.run.count||j.run.count>10||typeof j.run.id!=='string'||typeof j.run.stop!=='string'||j.run.stop.length>200||(!j.link&&!j.boundReply)))throw Error('Secuencia no válida.');
   if(j.notBefore!==undefined&&(!Number.isSafeInteger(j.notBefore)||j.notBefore<0||j.notBefore>8640000000000000))throw Error('Fecha de envío no válida.');
   if(j.link!=null&&(typeof j.link.previous!=='string'||!j.link.previous||typeof j.link.condition!=='string'||j.link.condition.length>500||typeof j.link.negative!=='boolean'))throw Error('Condición de envío no válida.');
   if(typeof j.id!=='string'||ids.has(j.id)||!s.conversations[j.conversationId]||typeof j.text!=='string'||j.text.length>2000000||!Array.isArray(j.files)||j.files.length>80||!['queued','held','preparing','submitting','uncertain','error'].includes(j.status))throw Error('Mensaje no válido en la copia.');

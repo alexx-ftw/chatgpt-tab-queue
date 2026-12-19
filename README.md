@@ -42,6 +42,46 @@ v0.5.1 database/client modules. It is a data-transfer tool, not an updater.
 Transfer files contain private data: never upload them to this repository.
 The transfer screen currently caps total attachment data at 256 MiB.
 
+## v1.1.0 · Secuencias y gestión de varias colas
+
+En **Todas las colas → + Nuevo mensaje → Automatización y otros destinos**,
+elige de 1 a 10 turnos en total. El primero lleva el texto y los archivos.
+Cada turno adicional muestra «Continúa» en la cola y comprueba la respuesta
+anterior en ese chat. Las repeticiones se detienen ante una frase configurada,
+una pregunta reconocida o dos respuestas consecutivas iguales tras normalizar
+espacios y mayúsculas. Estas señales locales pueden equivocarse. Para tareas
+con efectos externos, revisa las acciones antes de continuar.
+
+- Marca otros destinos para copiar allí el mensaje inicial y los adjuntos.
+  «Esperar a que termine» exige la finalización de otra cola activa. Evita las
+  dependencias circulares. Las respuestas permanecen en su chat.
+- Las plantillas aceptan `{{fecha}}`, `{{hora}}`, `{{contador}}` (por destino),
+  `{{seleccion}}` (texto que confirmas al planificar) y `{{respuesta}}`.
+- Selecciona pendientes para añadir un prefijo, retirar, copiar o mover.
+  Arrastra el número de un pendiente a otro chat de la lista o usa el clic
+  derecho para mostrar los controles de orden. La estrella prioriza un chat
+  cuando configuras un límite simultáneo. Los turnos en curso no se interrumpen.
+- El progreso indica la copia local de cada archivo. Durante la subida nativa,
+  se muestra el porcentaje cuando ChatGPT identifica el archivo y expone una
+  barra de progreso numérica.
+
+En **Ajustes y herramientas** puedes cambiar el atajo, la densidad de la lista,
+el panel flotante, los contadores laterales, la advertencia de duplicados y
+el límite de conversaciones simultáneas. Las siguientes opciones empiezan apagadas.
+
+- Recuperación de turnos. Solo actúa una vez sobre un botón reconocido de
+  continuación o reintento de generación, con el último mensaje confirmado
+  de la cola y el editor vacío. Si aparece un aviso de cuota espera a que se
+  retire. Tras reiniciar se vuelven a comprobar las respuestas pendientes.
+  Los envíos inciertos requieren revisión.
+- Diagnóstico cada cinco minutos. Activa también las notificaciones para recibir
+  un aviso tras dos comprobaciones consecutivas fallidas en una pestaña activa
+  del navegador. La extensión no envía datos de diagnóstico a un servidor.
+- Recuperación local de enviados y retirados durante 24 horas. Incluye texto
+  y adjuntos. Usa **Recuperar mensajes** para restaurar una copia en pausa.
+  Al vaciar una cola también se eliminan sus copias recuperables. El historial
+  de recuperación queda fuera del archivo de transferencia.
+
 ## v1.0.0 · Planificación y recuperación
 
 En **Todas las colas**, abre **+ Nuevo mensaje** o **Planificar** en un pendiente.

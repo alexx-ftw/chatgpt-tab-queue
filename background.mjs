@@ -3,6 +3,7 @@ import './core/adapter.js';
 import './core/frame-page.js';
 import {createSurfaceIO,surfaceForSender} from './core/surfaces.mjs';
 import * as store from './core/db.mjs';
+import {batch} from './core/workflows.mjs';
 import {addJob,targetFromURL,recoverAfterRestart,recoverAfterUpdate,migrateState} from './core/model.mjs';
 import {createCoordinator} from './core/coordinator.mjs';
 import {createPageRPC} from './core/page-rpc.mjs';
@@ -16,7 +17,7 @@ const surfaces=createSurfaceIO({api:chrome,page:topPage,frameFunc:globalThis.CQF
 const {page,listTabs}=surfaces;
 async function publicState(tabId){
  const s=await store.getState(),helpers=s.helpers||{};
- return {...s,removals:undefined,conversations:Object.fromEntries(Object.entries(s.conversations).map(([id,{editPause,editReceipts,...c}])=>[id,{...c,editing:editPause?.sessions.length||0,editResume:editPause?editPause.resume!==false:null}])),jobs:s.jobs.map(({doc,attempt,...j})=>({...j,text:j.text.slice(0,40000),truncated:j.text.length>40000,attempt:attempt?{stage:attempt.stage}:null})),
+ return {...s,removals:undefined,conversations:Object.fromEntries(Object.entries(s.conversations).map(([id,{editPause,editReceipts,...c}])=>[id,{...c,editing:editPause?.sessions.length||0,editResume:editPause?editPause.resume!==false:null}])),jobs:s.jobs.map(({doc,attempt,...j})=>({...j,text:j.text.slice(0,40000),truncated:j.text.length>40000,attempt:attempt?{stage:attempt.stage,progress:attempt.progress}:null})),
    helpers:Object.fromEntries(Object.entries(helpers).map(([cid,h])=>[cid,{tabId:h.tabId,conversationId:cid}])),helper:null,
    draftBackups:Object.fromEntries(Object.entries(s.draftBackups||{}).map(([token,d])=>[token,{token,conversationId:d.conversationId,createdAt:d.createdAt,active:s.jobs.some(j=>j.attempt?.token===token&&['preparing','submitting'].includes(j.status))}])),
    isHelper:false};
@@ -35,7 +36,7 @@ async function notifyActivity(s){
   notified.add(key);
   if(notified.size>200)notified.delete(notified.values().next().value);
   await chrome.notifications.create('queue-'+stamp,{type:'basic',title:'ChatGPT Queue',iconUrl:chrome.runtime.getURL('icons/128.png'),
-   message:review?'Una cola necesita revisión. Abre Todas las colas.':'Cola completada. La última respuesta ha terminado.'}).catch(()=>{});
+   message:review||c.interrupted?'Una cola necesita revisión. Abre Todas las colas.':'Cola completada. La última respuesta ha terminado.'}).catch(()=>{});
  }
 }
 async function changed(){
@@ -53,6 +54,7 @@ const coordinator=createCoordinator({store,io});
 async function boot(){
  if(!bootPromise)bootPromise=(async()=>{
   await store.changeState(migrateState);
+  await chrome.alarms.create('cq-monitor',{periodInMinutes:5});
   await chrome.alarms.create('cq-check',{periodInMinutes:0.5});
  })();return bootPromise;
 }
@@ -143,6 +145,31 @@ async function handle(m,sender){
   }
   case 'CLEAR_ALL':return coordinator.clear();
   case 'CLEAR_CHAT':return coordinator.clear(m.conversationId);
+  case 'BATCH':{
+   if(!who.ui)throw Error('Abre el gestor.');
+   await coordinator.change(s=>batch(s,m,Date.now()));schedule();return true;
+  }
+  case 'PRIORITY':{
+   if(!who.ui)throw Error('Abre el gestor.');
+   await coordinator.change(s=>{s.conversations[m.id].priority=m.high?1:0;});schedule();return true;
+  }
+  case 'ARCHIVE':{
+   if(!who.ui)throw Error('Abre el gestor.');
+   const s=await store.getState();
+   return (s.removals||[]).filter(r=>r.expires>Date.now()).reverse().map(({job:j,sent})=>({id:j.id,title:s.conversations[j.conversationId]?.title,text:j.text.slice(0,100),files:j.files.length,sent:!!sent}));
+  }
+  case 'RESTORE':{
+   if(!who.ui)throw Error('Abre el gestor.');
+   await coordinator.change(s=>{
+    const entry=s.removals?.find(r=>r.job.id===m.id&&r.expires>Date.now());
+    if(!entry)throw Error('Ya no está disponible.');
+    const j=entry.job,c=s.conversations[s.aliases[j.conversationId]||j.conversationId];
+    if(!c||c.isNew||c.editPause||s.jobs.some(x=>x.conversationId===c.id&&['preparing','submitting'].includes(x.status)))throw Error('Espera a que el destino esté disponible.');
+    addJob(s,{target:c,text:j.text,files:j.files,model:j.model,options:j.options});
+    c.paused=true;c.reason='Mensaje restaurado. Revisa antes de reanudar.';
+    s.removals.splice(s.removals.indexOf(entry),1);
+   });return true;
+  }
   case 'PLAN_JOB':{
    if(!who.ui)throw Error('Abre el gestor para planificar.');
    const uploaded=[];
@@ -204,10 +231,15 @@ async function handle(m,sender){
   case 'EDIT_END':{const result=await coordinator.endEdit({id:m.id,token:m.token,owner:who.ui?uiEditOwner(sender):who.owner,save:m.save===true,base:m.base,text:m.text});schedule();return result;}
   case 'EDIT':return coordinator.change(s=>{const j=s.jobs.find(j=>j.id===m.id);if(!j||!['queued','held','error'].includes(j.status))throw Error('Ese mensaje ya se está enviando.');if(typeof m.text!=='string'||m.text.length>2000000||(!m.text.trim()&&!j.files.length))throw Error('Texto inválido.');j.text=m.text;j.doc=null;j.editRevision=(j.editRevision||0)+1;});
   case 'SETTINGS':return coordinator.change(s=>{
+   if(who.ui){
+    for(const k of ['monitor','recovery','archive','compact','floating','badges','duplicates'])if(typeof m[k]==='boolean')s.settings[k]=m[k];
+    if(m.archive===false)for(const r of s.removals||[])r.expires=0;
+    if(Number.isInteger(m.parallel)&&m.parallel>=0&&m.parallel<=8)s.settings.parallel=m.parallel;
+   }
    if(who.ui&&typeof m.notifications==='boolean'){s.settings.notifications=m.notifications;s.settings.notificationsSince=Date.now();}
    if(who.ui&&typeof m.unattended==='boolean')s.settings.unattended=m.unattended;
    if(m.shortcut!==undefined){
-    if(!who.ui||!['Tab','Alt+Enter','Ctrl+Shift+Enter'].includes(m.shortcut))throw Error('Atajo no válido.');
+    if(!who.ui||!['Tab','Alt+Enter','Ctrl+Shift+Enter','Ctrl+Enter','Alt+Q','Ctrl+Shift+Q'].includes(m.shortcut))throw Error('Atajo no válido.');
     s.settings.shortcut=m.shortcut;
    }
    if(m.folded!==undefined&&typeof m.folded==='boolean')s.settings.folded=m.folded;
@@ -226,6 +258,20 @@ chrome.runtime.onMessage.addListener((m,sender,respond)=>{
  handle(m,sender).then(value=>respond({ok:true,value}),e=>respond({ok:false,error:e.message}))
   .finally(()=>{activeHandlers--;if(updates.pending)schedule();});return true;
 });
+const misses=new Map();
+async function monitor(){
+ const s=await store.getState();if(!s.settings.monitor)return;
+ const tabs=await listTabs();
+ for(const id of misses.keys())if(!tabs.some(t=>t.id===id))misses.delete(id);
+ for(const t of tabs){
+  if(t.discarded||t.frozen||t.status!=='complete'||!t.url?.includes('/c/'))continue;
+  const snap=await page(t.id,{cmd:'inspect'}).catch(()=>null);
+  if(snap?.ready&&snap.state!=='unknown'){misses.delete(t.id);continue;}
+  const n=(misses.get(t.id)||0)+1;misses.set(t.id,n);
+  if(n===2&&s.settings.notifications&&chrome.notifications)await chrome.notifications.create('cq-monitor',{type:'basic',title:'ChatGPT Queue',iconUrl:chrome.runtime.getURL('icons/128.png'),message:'Un editor sigue sin reconocerse. Comprueba la compatibilidad en Ajustes.'});
+ }
+}
+chrome.alarms.onAlarm.addListener(a=>{if(a.name==='cq-monitor')monitor().catch(()=>{});});
 chrome.alarms.onAlarm.addListener(a=>{if(a.name==='cq-check'||a.name.startsWith('queue-planned-'))schedule();});
 chrome.runtime.onStartup.addListener(()=>{store.changeState(recoverAfterRestart).then(boot).then(schedule).catch(console.error);});
 chrome.runtime.onInstalled.addListener(details=>{
