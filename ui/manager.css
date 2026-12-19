@@ -117,3 +117,11 @@ button,.button-link{font:13px/1.35 var(--q-font);display:inline-flex;align-items
 #local-entries pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto}
 #local-entries button{margin-right:8px}
 #channel-info{overflow-wrap:anywhere;color:var(--muted)}
+
+#outgoing {width:min(42rem,92vw);max-height:85vh;overflow:auto}
+#outgoing pre {white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
+@media (max-width:640px){
+ #queues .cq-job {padding:6px;gap:4px}
+ #queues .review-row {gap:4px;flex-wrap:wrap}
+ #queues .cq-body {min-width:0;font-size:13px}
+}

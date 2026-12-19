@@ -2,6 +2,7 @@ function plain(node){
  return ['doc','paragraph','text','hardBreak','hard_break'].includes(node?.type)&&!node.marks?.length&&
   (!node.content||Array.isArray(node.content)&&node.content.every(plain));
 }
+import {hours} from './run.mjs';
 export function mergePlan(s,ids,hybrid){
  if(!Array.isArray(ids)||ids.length<2||new Set(ids).size!==ids.length)throw Error('Selecciona al menos dos mensajes diferentes.');
  const wanted=new Set(ids),rows=s.jobs.filter(j=>wanted.has(j.id));
@@ -51,6 +52,7 @@ export function profile(s,p){
   j.anchor=j.contextConflict;delete j.contextConflict;c.reason='';return;
  }
  if(p.action!=='profile')throw Error('Acción desconocida.');
+ if(p.from!==undefined)c.hours=hours(p.from,p.to);
  c.project=String(p.project||'').trim().slice(0,100);
  c.defaults={engine:String(p.engine||'').trim().slice(0,150),effort:String(p.effort||'').trim().slice(0,40)};
  if([-1,0,1,2].includes(p.rank)){c.rank=p.rank;c.priority=Number(p.rank>0);}

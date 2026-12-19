@@ -36,7 +36,7 @@
   function render(){
     if(!state)return;
     $('new-plan').disabled=false;
-    for(const k of ['loopGuard','focusMode','decisionsOnly','questions','contradictions','minimal','notifications','unattended','monitor','recovery','archive','compact','floating','badges','duplicates'])$(k).checked=!!state.settings[k];
+    for(const k of ['globalSearch','loopGuard','focusMode','decisionsOnly','questions','contradictions','minimal','notifications','unattended','monitor','recovery','archive','compact','floating','badges','duplicates'])$(k).checked=!!state.settings[k];
     const count=state.jobs.length,totalGroups=new Set(state.jobs.map(j=>j.conversationId)).size;
     const shortcut=state.settings.shortcut||'Tab';
     if(![...$('shortcut').options].some(o=>o.value===shortcut))$('shortcut').add(new Option(shortcut,shortcut));
@@ -164,7 +164,7 @@
     const result=await rpc('COMPATIBILITY');
     V.text($('compat-result'),result.length?result.map((r,i)=>(i+1)+'. '+r).join('\n'):'Abre ChatGPT para comprobar el editor.');
   });
-  for(const key of ['loopGuard','focusMode','decisionsOnly','questions','contradictions','minimal','notifications','unattended','monitor','recovery','archive','compact','floating','badges','duplicates'])$(key).onchange=async()=>{
+  for(const key of ['globalSearch','loopGuard','focusMode','decisionsOnly','questions','contradictions','minimal','notifications','unattended','monitor','recovery','archive','compact','floating','badges','duplicates'])$(key).onchange=async()=>{
     const checked=$(key).checked;
     try{
       if(key==='notifications'&&checked&&!await chrome.permissions.request({permissions:['notifications']}))throw Error('Permiso de notificaciones no concedido.');
@@ -191,5 +191,6 @@
     V.text(v.note,left>0?'Envío en '+left+' s · Pausa para cancelar':'Comprobando envío…');
    }
   },1000);
+  if(location.hash==='#search')requestAnimationFrame(()=>$('search').focus());
   window.addEventListener('input',activity);window.addEventListener('pagehide',()=>rpc('UI_ACTIVITY',{editing:false}).catch(()=>{}));
 })();

@@ -1,5 +1,6 @@
 import {interruptQueueEdits} from './editing.mjs';
 import {openDB,getState} from './db.mjs';
+import {hours} from './run.mjs';
 import {targetFromURL,migrateState} from './model.mjs';
 const LIMIT=256*1024*1024;
 const request=r=>new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
@@ -22,6 +23,7 @@ export function validateBackup(data){
   // Routing metadata is derived from the validated destination, never trusted
   // from a backup. In particular, dots cannot gain hidden-frame transport.
   if(c.waiting){delete c.waiting.flow;delete c.waiting.recurrence;}
+  if(c.hours)c.hours=hours(c.hours.from,c.hours.to);
   c.isNew=target.isNew;
   if(target.kind)c.kind=target.kind;else delete c.kind;
  }

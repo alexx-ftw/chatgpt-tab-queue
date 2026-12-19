@@ -54,9 +54,14 @@
    group=make('div','');group.className='review-row';
    const expiry=make('select','');expiry.setAttribute('aria-label','Caducidad');
    expiry.append(new Option('Caducidad…',''),...[['15 min',15],['1 h',60],['4 h',240],['24 h',1440],['Sin plazo',0]].map(([t,n])=>new Option(t,n)));
-   group.append(expiry,make('button','Versiones'),make('small',''));node.querySelector('.cq-body').append(group);
+   group.append(expiry,make('button','Versiones'),make('small',''),make('button','Ver envío'));node.querySelector('.cq-body').append(group);
   }
-  const [expiry,versions,hint]=group.children;
+  const [expiry,versions,hint,preview]=group.children;
+  preview.onclick=run(async()=>{
+   const p=await rpc('PREVIEW',{id:j.id,cid:j.conversationId}),d=$('outgoing');
+   d.querySelector('p').textContent=[p.reason,p.model?.engine,p.model?.effort,...p.files.map(f=>f.name+' ('+f.size+' B)')].filter(Boolean).join(' · ');
+   d.querySelector('pre').textContent=p.text;d.showModal();
+  });
   group.hidden=j.status!=='queued'||node.hasAttribute('data-editing');
   const base={id:j.id,revision:j.editRevision||0};
   expiry.onchange=run(async()=>{if(!expiry.value)return;const minutes=Number(expiry.value);expiry.value='';await update({...base,action:'expire',minutes});});

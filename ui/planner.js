@@ -97,6 +97,18 @@
   const count=source?1:Number($('turns').value);
   if((count>1||extra.length)&&!confirm('¿Programar hasta '+count+' turno(s) en '+(1+extra.length)+' destino(s), incluidos los archivos del primer mensaje?'))return;
   let text=body.value;
+  const values=new Map();
+  for(const [token,name] of text.matchAll(/\{\{campo:([^{}]+)\}\}/g)){
+   if(values.has(token))continue;
+   const value=prompt(name);if(!value?.trim())return;
+   values.set(token,value);
+  }
+  if(text.includes('{{proyecto}}')){
+   const project=latest.conversations[dest.value]?.project;
+   if(!project||extra.length)return error('Selecciona un único chat con proyecto.');
+   values.set('{{proyecto}}',project);
+  }
+  text=text.replace(/\{\{(?:campo:[^{}]+|proyecto)\}\}/g,k=>values.get(k));
   if(!source){
    const current=latest;
    if(current?.settings.duplicates&&current.jobs.some(j=>(extra.includes(j.conversationId)||current.conversations[j.conversationId]?.url===url)&&j.text===text&&j.files.length===$('plan-upload').files.length)&&!confirm('Este mensaje ya está pendiente. ¿Repetirlo?'))return;

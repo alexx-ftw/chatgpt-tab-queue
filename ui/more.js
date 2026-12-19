@@ -4,7 +4,7 @@
  const attempt=fn=>async()=>{try{await fn();}catch(e){report(e);}};
  const send=async payload=>{await rpc('PROFILE',payload);await refresh();};
  function show(c){
-  current=c.id;$('rank').value=String(c.rank??c.priority??0);
+  current=c.id;$('from-hour').value=c.hours?.from||'';$('to-hour').value=c.hours?.to||'';$('rank').value=String(c.rank??c.priority??0);
   $('profile-title').textContent=c.title||'Conversación';
   $('project').value=c.project||'';$('engine').value=c.defaults?.engine||'';$('effort').value=c.defaults?.effort||'';
   $('strict').checked=!!c.strictAccount;$('context').checked=!!c.guardContext;
@@ -14,7 +14,7 @@
  $('profile-form').onsubmit=e=>{
   e.preventDefault();
   attempt(async()=>{
-   await send({cid:current,action:'profile',rank:Number($('rank').value),project:$('project').value,engine:$('engine').value,effort:$('effort').value,strictAccount:$('strict').checked,guardContext:$('context').checked});
+   await send({cid:current,action:'profile',from:$('from-hour').value,to:$('to-hour').value,rank:Number($('rank').value),project:$('project').value,engine:$('engine').value,effort:$('effort').value,strictAccount:$('strict').checked,guardContext:$('context').checked});
    $('profile').close();
   })();
  };

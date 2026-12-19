@@ -44,6 +44,13 @@ jobs:
       - run: npm test
       - run: npm run check
       - run: python3 scripts/test_release.py
+      - run: npx playwright install --with-deps chromium
+      - name: Browser regressions before signing
+        run: |
+          node tests/panel-lifecycle.browser.mjs
+          node tests/selected-text.browser.mjs
+          node tests/ui-ux.browser.mjs
+          node tests/queue-extension.browser.mjs
   release:
     if: inputs.publish && github.repository == 'alexx-ftw/chatgpt-tab-queue' && github.ref == 'refs/heads/main'
     needs: validate
