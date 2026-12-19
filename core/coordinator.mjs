@@ -17,7 +17,7 @@ export function createCoordinator({store,io}) {
   const idle=new Map(),pendingFileCleanup=new Set();
   const now=()=>io.now?.()??Date.now();
   const emit=async()=>{try{await io.changed?.();}catch{}};
-  const change=async fn=>{const v=await store.changeState(s=>{
+  const change=async (fn,attachments)=>{const v=await store.changeState(s=>{
     const prior=new Map(s.jobs.map(j=>[j.id,j.status]));
     const result=fn(s);
     for(const j of s.jobs)if(['error','uncertain'].includes(j.status)&&prior.get(j.id)!==j.status){
@@ -27,7 +27,7 @@ export function createCoordinator({store,io}) {
     }
     if(store.NO_CHANGE&&result===store.NO_CHANGE)return result;
     logChanges(s,prior,now());return result;
-  });await emit();return v;};
+  },attachments);await emit();return v;};
   const find=(s,id)=>s.jobs.find(j=>j.id===id);
   async function live(id,status=null){const s=await store.getState(),j=find(s,id);return j&&(!status||j.status===status)&&!s.paused&&!s.conversations[j.conversationId]?.paused?j:null;}
   async function fail(id,reason,uncertain=false){
@@ -588,7 +588,7 @@ export function createCoordinator({store,io}) {
         else return;
       }else if(snap.state==='idle'&&snap.idleStable&&!snap.blocked&&(w.sawBusy||(snap.finalId&&snap.finalId!==w.beforeFinal))){
         const node=w.flow?.nodes[w.flow.step-1];
-        const reply=node&&(node.yes||node.no)&&w.flow.left>1?await io.page(tab.id,{cmd:'readReply',account:c.account,conversationId:cid,beforeUser:w.receiptId,finalId:snap.finalId}):null;
+        const reply=(w.flow?.network||node&&(node.yes||node.no))&&w.flow.left>1?await io.page(tab.id,{cmd:'readReply',account:c.account,conversationId:cid,beforeUser:w.receiptId,finalId:snap.finalId}):null;
         if(reply){
           const latest=await io.page(tab.id,{cmd:'inspect',conversationId:cid});
           if(!latest?.ready||mismatch(c,w,latest)||latest.pathId!==cid||latest.state!=='idle'||latest.blocked||latest.finalId!==snap.finalId||latest.lastUser?.id!==w.receiptId)return;
@@ -737,6 +737,7 @@ export function createCoordinator({store,io}) {
     });
     if(transition.result)io.wakeAt?.(cid,transition.result);
   }
+  const retryDelay=new Map();
   async function tick(){
     if(maintenance)return;
     await retryFileCleanup();
@@ -754,14 +755,18 @@ export function createCoordinator({store,io}) {
     const ids=new Set([...s.jobs.map(j=>j.conversationId),...Object.keys(s.helpers),...Object.keys(s.conversations).filter(id=>s.conversations[id].waiting)]);
     const score=id=>s.conversations[id]?.rank??s.conversations[id]?.priority??0;
     const ordered=[...ids].sort((a,b)=>score(b)-score(a));
+    for(const id of retryDelay.keys())if(!ids.has(id))retryDelay.delete(id);
     const work=[];
     for(const cid of ordered){
       if(running.has(cid)||maintained.has(cid))continue;
+      const retry=retryDelay.get(cid);
+      if(retry?.until>now()&&!s.jobs.some(j=>j.conversationId===cid&&j.attempt))continue;
       running.add(cid);
       work.push((async()=>{
-        try{await lane(cid);}catch(e){
+        try{await lane(cid);retryDelay.delete(cid);}catch(e){
           const state=await store.getState(),j=state.jobs.find(x=>x.conversationId===cid&&['preparing','submitting'].includes(x.status));
           if(e?.code==='PAGE_UNAVAILABLE'){
+            if(!j){const ms=Math.min(30000,(retry?.ms||500)*2);retryDelay.set(cid,{ms,until:now()+ms});}
             // Only an explicitly unexecuted SEND can be returned to the queue. An
             // expired INSPECT is never proof that an earlier click did not happen.
             if(j&&e.notStarted&&['send','localSend'].includes(e.command)&&j.status==='submitting'){

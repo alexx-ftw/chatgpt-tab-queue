@@ -1,7 +1,8 @@
 import {interruptQueueEdits} from './editing.mjs';
-import {openDB,getState} from './db.mjs';
+import {openDB,getState,checksum} from './db.mjs';
 import {hours} from './run.mjs';
-import {targetFromURL,migrateState} from './model.mjs';
+import {blocked} from './network.mjs';
+import {targetFromURL,migrateState,addJob} from './model.mjs';
 const LIMIT=256*1024*1024;
 const request=r=>new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
 const done=tx=>new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||Error('Importación cancelada'));tx.onerror=()=>reject(tx.error);});
@@ -30,6 +31,7 @@ export function validateBackup(data){
  s.settings.localDrafts=false;s.settings.channel=false;s.settings.snapshots=false;s.settings.recovery=false;s.settings.archive=false;s.settings.monitor=false;
  s.settings.parallel=0;s.settings.notifications=false;s.settings.unattended=false;
  for(const j of s.jobs){
+  if(blocked(j)){j.status='held';j.reason='Dependencias pendientes. Revisa el texto recuperado.';}
   delete j.grace;delete j.flow;delete j.recurrence;
   if(j.after&&(!s.conversations[j.after]||typeof j.after!=='string'||j.after===j.conversationId))throw Error('Dependencia de chat no válida.');
   if(j.run&&(!Number.isInteger(j.run.index)||!Number.isInteger(j.run.count)||j.run.index<2||j.run.index>j.run.count||j.run.count>10||typeof j.run.id!=='string'||typeof j.run.stop!=='string'||j.run.stop.length>200||(!j.link&&!j.boundReply)))throw Error('Secuencia no válida.');
@@ -65,16 +67,15 @@ export async function exportBackup(automatic=false){
  if(automatic){
   out.state.draftBackups={};out.state.history=[];out.state.helpers={};
   for(const c of Object.values(out.state.conversations)){c.waiting=null;delete c.previousDigest;}
-  for(const j of out.state.jobs){delete j.flow;delete j.recurrence;if(j.run||j.link||j.boundReply||j.after){j.status='held';j.reason='Revisa el enlace o la condición de la copia antes de reintentar.';}delete j.run;delete j.link;delete j.boundReply;delete j.after;}
+  for(const j of out.state.jobs){if(blocked(j)){j.status='held';j.reason='Dependencias pendientes. Revisa el texto recuperado.';}delete j.flow;delete j.recurrence;if(j.run||j.link||j.boundReply||j.after){j.status='held';j.reason='Revisa el enlace o la condición de la copia antes de reintentar.';}delete j.run;delete j.link;delete j.boundReply;delete j.after;}
  }
  delete out.state.batchIds;delete out.state.undoChange;for(const j of out.state.jobs)delete j.versions;delete out.state.removals;delete out.state.failures;
  validateBackup(out);
  if((await getState()).revision!==out.state.revision)throw Error('La cola cambió durante la exportación. Repite la operación.');
  return out;
 }
-export async function importBackup(data){
+async function verified(data){
  const incoming=validateBackup(data);
- const {checksum}=await import('./db.mjs');
  for(const f of incoming.files){
   const chunks=incoming.parts.filter(p=>p.fileId===f.id);
   const hashes=[];
@@ -85,6 +86,10 @@ export async function importBackup(data){
   f.next=chunks.length;f.hashes=hashes;f.signature=signature;
   for(const j of incoming.state.jobs)for(const item of j.files)if(item.id===f.id)item.signature=f.signature;
  }
+ return incoming;
+}
+export async function importBackup(data){
+ const incoming=await verified(data);
  const db=await openDB(),tx=db.transaction(['meta','files','parts'],'readwrite'),end=done(tx);
  try{
   const meta=tx.objectStore('meta'),current=await request(meta.get('state'));
@@ -93,4 +98,30 @@ export async function importBackup(data){
   for(const p of incoming.parts)tx.objectStore('parts').put(p);
   meta.put(incoming.state,'state');await end;return incoming.state.jobs.length;
  }catch(e){try{tx.abort();}catch{}await end.catch(()=>{});throw e;}
+}
+
+// Stage fresh attachment IDs, then publish only one held job through the
+// coordinator. A failed restore cannot overwrite a live attachment.
+export async function recoverOne(data,id,change){
+ const job=data.state.jobs.find(j=>j.id===id);
+ if(!job)throw Error('Esta copia ha cambiado.');
+ const ids=new Set(job.files.map(f=>f.id));
+ const {state,files,parts}=await verified({...data,state:{...data.state,jobs:[job]},files:data.files.filter(f=>ids.has(f.id)),parts:data.parts.filter(p=>ids.has(p.fileId))});
+ const c=state.conversations[job.conversationId],target=targetFromURL(c.url,c.id);
+ if(target.isNew)throw Error('Este mensaje aún no tenía destino. Copia el texto desde la vista previa.');
+ const mapping=new Map(files.map(f=>[f.id,crypto.randomUUID()]));
+ const attachments={
+  files:files.map(f=>({...f,id:mapping.get(f.id),owner:'recovered',createdAt:Date.now()})),
+  parts:parts.map(p=>({...p,fileId:mapping.get(p.fileId)}))
+ };
+ const {result}=await change(s=>{
+  if(!s.settings.snapshots)throw Error('Las copias están desactivadas.');
+  if(s.jobs.some(j=>j.id===id||j.recoveredFrom===id))throw Error('Este mensaje sigue en la cola.');
+  const current=s.conversations[c.id];
+  if(s.aliases[c.id]&&s.aliases[c.id]!==c.id||current?.account&&job.account&&current.account!==job.account)throw Error('El destino ha cambiado.');
+  const j=addJob(s,{target:{...target,title:c.title},text:job.text,doc:job.doc,model:job.model,options:job.options,account:job.account||c.account,hold:true,files:job.files.map(f=>({...f,id:mapping.get(f.id)}))});
+  j.recoveredFrom=id;j.reason='Recuperado para revisión. Comprueba el historial antes de reactivar.';
+  return j.id;
+ },attachments);
+ return result;
 }

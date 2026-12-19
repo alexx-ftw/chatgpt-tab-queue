@@ -140,11 +140,12 @@ try {
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'narrow '+mode);
  }
  await page.locator('#snapshots').check();
- await page.waitForFunction(async()=>!!(await chrome.storage.local.get('queueRecovery')).queueRecovery);
+ await page.waitForFunction(async()=>(await chrome.storage.local.get('queueRecovery')).queueRecovery?.format==='chatgpt-queue-backup');
  const check=await page.evaluate(async()=>{
   const db=await import('/core/db.mjs'),{validateBackup,importBackup}=await import('/core/backup.mjs');
   const data=(await chrome.storage.local.get('queueRecovery')).queueRecovery;
   const snapshot=validateBackup(data);
+  await chrome.storage.local.set({fixtureCopy:data});
   const original=await db.readPart(data.files[0].id,0);
   data.parts[0].data=data.parts[0].data.replace(/^./,s=>s==='A'?'B':'A');
   let error;
@@ -181,6 +182,7 @@ try {
  const row=page.locator('.cq-job').filter({hasText:'Alpha'}).first();
  await row.locator('.review-row select').evaluate(el=>el.addEventListener('change',()=>window.selectedAt=Date.now(),{capture:true,once:true}));
  await row.locator('.review-row button').last().click();
+ await page.waitForSelector('#outgoing[open]');
  assert.match(await page.locator('#outgoing pre').textContent(),/Alpha/);
  await page.locator('#outgoing button').click();
  await row.locator('.review-row select').selectOption('15');
@@ -241,6 +243,37 @@ try {
  await page.evaluate(()=>CQClient.rpc('DRAFT_OPT',{enabled:false}));
  assert.deepEqual(await page.evaluate(()=>CQClient.rpc('DRAFT_LIST')),[]);
  assert.equal((await state()).paused,true);
+ const recovery=await page.evaluate(async()=>{
+  const {rpc}=CQClient,db=await import('/core/db.mjs');
+  const data=(await chrome.storage.local.get('fixtureCopy')).fixtureCopy;
+  const job=data.state.jobs.find(j=>j.files.length);
+  if(!job)throw Error('Missing fixture attachment');
+  job.id=crypto.randomUUID();data.createdAt=new Date(5000).toISOString();
+  await chrome.storage.local.set({queueEarlier:[data]});
+  const args={id:job.id,at:data.createdAt};
+  const id=await rpc('RECOVER_ONE',args);
+  let duplicate=false;try{await rpc('RECOVER_ONE',args);}catch{duplicate=true;}
+  const current=await db.getState(),r=current.jobs.find(x=>x.id===id);
+  const bytes=await db.readPart(r.files[0].id,0);
+  return [r.status,r.text===job.text,!!bytes,r.files[0].id!==job.files[0].id,duplicate,current.paused];
+ });
+ assert.deepEqual(recovery,['held',true,true,true,true,true]);
+ await page.goto(new URL('/ui/network.html',worker.url()).href);
+ await page.waitForSelector('#n1');
+ const initial=(await state()).jobs.length;
+ for(let i=1;i<=3;i++){
+  await page.locator('#n'+i).click();
+  await page.locator('#url').fill('https://chatgpt.com/c/'+String(i).repeat(32));
+  if(i<3)await page.locator('#text').fill('Pregunta '+i);
+ }
+ assert.equal(await page.locator('#board path').count(),2);
+ page.once('dialog',d=>d.accept());
+ await page.locator('#launch').click();
+ await page.waitForFunction(async n=>(await CQClient.rpc('GET_STATE')).jobs.length===n+3,initial);
+ assert.match((await state()).jobs.at(-1).chain.label,/Esperando nodos 1, 2/);
+ await page.setViewportSize({width:360,height:720});
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'narrow network');
+ console.log('PASS network editor, fan-in, single job restore with attachment and duplicate guard');
  console.log('PASS trusted local draft, closing tab, manager recovery and opt-out deletion');
  console.log('PASS board, expiry, version history, restore, custom shortcuts');
  console.log('PASS profile, pause after, preview, merge, snooze, search');

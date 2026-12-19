@@ -33,11 +33,38 @@
   }
   const empty=V.el('section',undefined,'empty'),emptyHeading=V.el('h2'),emptyText=V.el('p'),reset=action('Limpiar filtros',()=>{$('search').value='';mode='all';render();});
   empty.append(V.icon('queue'),emptyHeading,emptyText,reset);
+  let pins=new Set(),batch=new Set();
+  chrome.storage?.local?.get('pinnedChats').then(r=>{pins=new Set(r.pinnedChats||[]);if(state)render();});
+  const closedChats=async()=>{
+   if(!chrome.tabs?.query)return [];
+   const open=new Set((await chrome.tabs.query({url:['https://chatgpt.com/*']})).map(t=>t.url?.split(/[?#]/)[0]));
+   return Object.values(state.conversations).filter(c=>!c.isNew&&c.kind!=='dot'&&
+    /^https:\/\/chatgpt\.com\/(?:[^?#]*\/)?c\/[a-f0-9-]{20,64}$/i.test(c.url)&&
+    (c.waiting||state.jobs.some(j=>j.conversationId===c.id))&&!open.has(c.url));
+  };
+  $('recover-tabs').onclick=async()=>{
+   try{
+    const chats=(await closedChats()).slice(0,8);
+    if(!chats.length||!confirm('¿Abrir en segundo plano estas conversaciones con trabajo pendiente? La cola conserva su estado.\n\n'+chats.map(c=>c.title).join('\n')))return;
+    for(const c of chats)await chrome.tabs.create({url:c.url,active:false});
+    await load();
+   }catch(e){report(e);}
+  };
+  let tabTimer;
   function render(){
     if(!state)return;
     $('new-plan').disabled=false;
+    clearTimeout(tabTimer);tabTimer=setTimeout(()=>closedChats().then(chats=>{
+     $('recover-tabs').hidden=!chats.length;
+     V.text($('recover-tabs'),'Recuperar pestañas ('+chats.length+')');
+    }).catch(()=>{}),250);
     for(const k of ['globalSearch','loopGuard','focusMode','decisionsOnly','questions','contradictions','minimal','notifications','unattended','monitor','recovery','archive','compact','floating','badges','duplicates'])$(k).checked=!!state.settings[k];
     const count=state.jobs.length,totalGroups=new Set(state.jobs.map(j=>j.conversationId)).size;
+    const remaining=new Set(state.jobs.map(j=>j.id));
+    for(const c of Object.values(state.conversations))if(c.waiting)remaining.add(c.lastDelivery?.jobId||c.waiting.receiptId);
+    if(![...remaining].some(id=>batch.has(id)))batch.clear();
+    for(const id of remaining)batch.add(id);
+    $('overall').hidden=batch.size<2;$('overall').max=batch.size||1;$('overall').value=batch.size-remaining.size;
     const shortcut=state.settings.shortcut||'Tab';
     if(![...$('shortcut').options].some(o=>o.value===shortcut))$('shortcut').add(new Option(shortcut,shortcut));
     if(document.activeElement!==$('shortcut'))$('shortcut').value=shortcut;
@@ -49,7 +76,7 @@
     for(const b of document.querySelectorAll('[data-filter]'))b.setAttribute('aria-pressed',String(b.dataset.filter===mode));
     $('search-clear').hidden=!$('search').value;
     const keep=new Set([...views.values()].flatMap(v=>[...v.list.editingIds]));
-    const groups=V.groups(state,$('search').value,mode,keep),visible=new Set(groups.map(g=>g.conversation.id));
+    const groups=V.groups(state,$('search').value,mode,keep).sort((a,b)=>Number(pins.has(b.conversation.id))-Number(pins.has(a.conversation.id))),visible=new Set(groups.map(g=>g.conversation.id));
     // A pending edit removed from another view is retained for copying, never sent.
     for(const [cid,v] of views)if(v.list.editing&&!visible.has(cid)){groups.push({conversation:state.conversations[cid]||v.c,all:[],jobs:[]});visible.add(cid);}
     const nodes=[];
@@ -57,6 +84,11 @@
       const c=g.conversation;let v=views.get(c.id);if(!v){v=makeGroup(c);views.set(c.id,v);}v.c=c;
       v.node.dataset.tone=g.all.some(j=>V.phase(j).attention)?'review':state.paused||c.paused?'paused':'active';
       V.text(v.title,(c.project?c.project+' · ':'')+(c.title||'Conversación'));
+      if(!v.pin){
+       v.pin=V.el('button');v.pin.className='quiet pin';v.title.parentElement.append(v.pin);
+       v.pin.onclick=async()=>{if(pins.has(c.id))pins.delete(c.id);else pins.add(c.id);await chrome.storage.local.set({pinnedChats:[...pins]});render();};
+      }
+      v.pin.setAttribute('aria-label','Fijar conversación');v.pin.setAttribute('aria-pressed',String(pins.has(c.id)));V.text(v.pin,pins.has(c.id)?'★':'☆');
       const filtered=g.jobs.length!==g.all.length;
       if(!v.progress){v.progress=document.createElement('progress');v.progress.setAttribute('aria-label','Progreso de la cola');v.title.parentElement.append(v.progress);}
       const remaining=g.all.length+Number(!!c.waiting);
@@ -67,9 +99,9 @@
       v.progress.hidden=v.progress.max<2;
       V.text(v.sub,`${filtered?`${g.jobs.length} de ${g.all.length}`:g.all.length} pendiente${g.all.length===1?'':'s'} · ${V.queueStatus(c,g.all,{paused:state.paused})}`);
       const samples=(c.responseTimes||[]).filter(n=>n>0&&n<86400000).sort((a,b)=>a-b);
-      if(samples.length>=3&&!c.paused&&!state.paused&&g.all.every(j=>j.status==='queued'&&!j.link&&!j.notBefore)){
+      if(samples.length>=3&&!c.paused&&!state.paused&&!c.hours&&g.all.every(j=>j.status==='queued'&&!j.link&&!j.notBefore&&!j.chain&&!j.after)){
         const estimate=samples[Math.floor(samples.length/2)]*(g.all.length+Number(!!c.waiting));
-        V.text(v.sub,v.sub.textContent+' · ≈ '+Math.ceil(estimate/60000)+' min hasta terminar');
+        V.text(v.sub,v.sub.textContent+' · ≈ '+Math.ceil(estimate/60000)+' min hasta terminar · '+new Date(Date.now()+estimate).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}));
       }
       const pause=V.pauseAction(c);v.pause.title=pause.label;v.pause.setAttribute('aria-label',pause.label);V.setIcon(v.pause,pause.icon);v.pause.disabled=V.reviewBlocksResume(c,g.all);
       if(v.pause.disabled)v.pause.title='Revisa los mensajes marcados antes de reanudar';
@@ -178,6 +210,7 @@
   $('preserve').addEventListener('change',()=>rpc('SETTINGS',{preserveModel:$('preserve').checked}).catch(e=>{report(e);load();}));
   async function updateInfo(){const i=await rpc('UPDATE_INFO');V.text($('version'),'v'+i.version);V.text($('update-status'),i.pending?`Versión ${i.pending} descargada. Se aplicará cuando termine el envío o la edición.`:updateMessage||'El navegador gestiona las actualizaciones del paquete firmado.');
    if(i.channel&&state?.settings.channel)CQChannel(i);
+   V.text($('update-status'),'Instalada '+i.version+' · '+(i.channel?.version?'Publicada '+i.channel.version+' · ':'')+(i.pending?'Pendiente '+i.pending+' · ':'')+$('update-status').textContent);
    if(i.last)V.text($('update-status'),$('update-status').textContent+' · Última consulta manual '+new Date(i.last.at).toLocaleString()+' · '+({throttled:'Limitada por el navegador',no_update:'Sin novedades',update_available:'Disponible '+i.last.version}[i.last.status]||i.last.status));}
   $('check-update').addEventListener('click',()=>runButton($('check-update'),async()=>{const r=await rpc('CHECK_UPDATE');updateMessage=r.status==='update_available'?'Actualización descargada. Se aplicará cuando sea seguro.':r.status==='throttled'?'El navegador ya lo ha comprobado recientemente. Espera antes de volver a intentarlo.':'No hay una versión nueva disponible.';await updateInfo();}));
   chrome.runtime.onMessage.addListener(m=>{if(m?.channel==='cq2'&&m.type==='STATE_CHANGED')load();});

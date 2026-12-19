@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flujos paralelos · ChatGPT Queue</title>
+<link rel="stylesheet" href="manager.css"><link rel="stylesheet" href="studio.css"><link rel="stylesheet" href="network.css"></head>
+<body><main>
+<header><a href="manager.html">← Todas las colas</a><h1>Flujos paralelos</h1>
+<p class="muted">Los nodos de una misma columna pueden trabajar a la vez en chats distintos. Cada nodo espera todas sus entradas.</p></header>
+<nav><button id="append">＋ Nodo</button><button id="remove">Quitar último</button><button id="save">Guardar diseño</button><select id="library" aria-label="Abrir diseño"><option value="">Abrir diseño…</option></select><button id="forget">Eliminar diseño</button></nav>
+<section id="layout"><div id="board" aria-label="Conexiones"><div id="canvas"><svg aria-hidden="true"></svg><div id="columns"></div></div></div>
+<section class="step"><strong id="title"></strong>
+<label>Conversación<input type="url" id="url" list="chats" placeholder="https://chatgpt.com/c/…"></label>
+<datalist id="chats"></datalist>
+<fieldset><legend>Esperar a</legend><div id="deps"></div></fieldset>
+<label>Mensaje<textarea id="text" rows="6" placeholder="Pide una tarea o combina los resultados"></textarea></label>
+<div id="tokens" class="commands"></div>
+<label>Condición por entrada<select id="rule"><option value="yes">Contiene</option><option value="no">No contiene</option></select><input id="when" placeholder="Opcional · texto literal"></label>
+<small>Si alguna entrada incumple la condición, esta rama queda bloqueada. Solo se comparte el texto que insertes con variables.</small>
+</section></section>
+<details><summary>Variables compartidas en este navegador</summary>
+<label>Una por línea, por ejemplo tema=aviación. Se insertan con {{global:tema}}.<textarea id="variables" rows="4"></textarea></label>
+<button id="persist">Guardar variables</button></details>
+<p id="status" role="status"></p><footer class="commands"><a href="studio.html#health">Supervisión</a><button id="launch">Encolar flujo</button></footer>
+</main><script src="../core/client.js"></script><script type="module" src="network.mjs"></script></body></html>

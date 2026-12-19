@@ -10,9 +10,12 @@
  const actions=[
   ['Nuevo mensaje y adjuntos',()=>$('new-plan').click()],
   ['Flujos entre chats',()=>location.assign('studio.html')],
+  ['Flujos paralelos',()=>location.assign('network.html')],
+  ['Pausar o reanudar todas las colas',()=>$('pause').click()],
   ['Importar y repetir',()=>location.assign('studio.html#import')],
   ['Supervisión y copias',()=>location.assign('studio.html#health')],
   ['Panel lateral',side],
+  ['Recuperar pestañas pendientes',()=>$('recover-tabs').click()],
   ['Historial',()=>$('activity-toggle').click()],
   ['Buscar pendientes',()=>$('search').focus()],
   ['Ajustes',()=>$('tools-toggle').click()]

@@ -42,6 +42,21 @@ v0.5.1 database/client modules. It is a data-transfer tool, not an updater.
 Transfer files contain private data: never upload them to this repository.
 The transfer screen currently caps total attachment data at 256 MiB.
 
+## v1.7.0 · Flujos paralelos y recuperación individual
+
+En **Todas las colas → Flujos paralelos** puedes crear un flujo de hasta 24 nodos. El ejemplo inicial prepara dos consultas independientes y una comparación.
+
+1. Selecciona cada nodo y escribe su mensaje y su URL de conversación estándar. En chats distintos pueden trabajar en paralelo según el límite de simultaneidad. En el mismo chat mantienen el orden de la cola.
+2. En **Esperar a**, marca los nodos anteriores necesarios. Cada conexión espera un turno verificado. Solo se inserta texto de otras conversaciones cuando incluyes un marcador como `{{respuesta_1}}`. Los contenidos introducidos por las respuestas no se interpretan como variables.
+3. Para filtrar ramas, puedes exigir que cada entrada contenga o excluya un texto. Si alguna incumple la condición, esa rama queda bloqueada y se puede cancelar desde Supervisión. Las demás ramas independientes continúan. Revisa los destinos antes de confirmar.
+4. Guarda el diseño si quieres reutilizarlo. Las variables `{{global:tema}}` se comparten entre diseños paralelos en el mismo perfil del navegador. Evita guardar secretos. Las respuestas solo se comparten dentro de la ejecución que las produjo.
+
+En **Supervisión → Recuperar mensaje**, elige una copia local y un mensaje. Se validan sus archivos y se guardan junto con el mensaje en una sola transacción. Aparecerá para revisión, sin automatizaciones ni envío automático. No se recuperan destinos nuevos sin URL. Si ya hay una copia pendiente del mismo mensaje, se evita duplicarla. Revisa el historial antes de reactivar un mensaje antiguo.
+
+El gestor permite fijar chats y plantillas, abrir hasta ocho pestañas ausentes en segundo plano previa confirmación, comprobar referencias y adjuntos, y limpiar archivos sin uso de más de siete días. El progreso global muestra los elementos que han salido del lote actual, incluidas las retiradas. Se aplaza el renderizado de grupos fuera de pantalla. El modo mínimo se expande al pasar el puntero. Los fallos temporales de acceso a la página se consultan con esperas crecientes. Un envío sin confirmar sigue requiriendo revisión.
+
+La prueba de actualización usa una cola sintética generada con 1.6.0, con una pausa manual, un envío en curso y una secuencia pendiente. Las pruebas de navegador se ejecutan sin contactar con ChatGPT.
+
 ## v1.6.0 · Probar y controlar los envíos
 
 - En **Flujos → Simular sin enviar**, escribe respuestas de prueba separadas por una línea con `---`. Se muestran los pasos y el texto resultante. No se consulta ningún modelo ni se modifica la cola. La simulación comprueba las ramas y los turnos, no la disponibilidad del navegador.

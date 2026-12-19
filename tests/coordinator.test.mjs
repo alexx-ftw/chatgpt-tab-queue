@@ -468,3 +468,20 @@ test('a repeating flow pauses on the second identical result and resumes once',a
  assert.equal(f.calls.filter(x=>x[2]==='localSend').length,2);
  await f.c.resume(A);await steps(f);assert.equal(f.calls.filter(x=>x[2]==='localSend').length,3);
 });
+test('parallel nodes wait for both verified replies in reverse order and send the join once',async()=>{
+ const {studioRequest}=await import('../core/flows.mjs'),f=fixture();
+ const a='https://chatgpt.com/c/'+A,b='https://chatgpt.com/c/'+B;
+ const plan={action:'network',requestId:'same',nodes:[{url:a,text:'A',deps:[]},{url:b,text:'B',deps:[]},{url:a,text:'{{respuesta_1}} + {{respuesta_2}}',deps:[1,2]}]};
+ const id=studioRequest(f.s,plan,0);assert.equal(studioRequest(f.s,plan,0),id);
+ const normal=f.io.page,sent=[];
+ f.io.page=(tab,args)=>{
+  if(args.cmd==='localSend')sent.push(args.text);
+  if(args.cmd==='readReply')return {id:args.finalId,text:'result'+tab};
+  return normal(tab,args);
+ };
+ await steps(f);assert.deepEqual(sent.sort(),['A','B']);
+ Object.assign(f.pages.get(8),{state:'idle',finalId:'b'});await steps(f);
+ assert.deepEqual(f.s.jobs[0].flow.pending,[1]);assert.equal(sent.length,2);
+ Object.assign(f.pages.get(4),{state:'idle',finalId:'a'});await steps(f,30);
+ assert.deepEqual(sent,['A','B','result4 + result8']);
+});

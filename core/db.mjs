@@ -47,8 +47,17 @@ export function inspectState(fn){
   serial=task.catch(()=>{});return task;
 }
 export const NO_CHANGE=Symbol('unchanged');
-export function changeState(fn){
-  const task=serial.then(async()=>{const s=await getState();const result=fn(s);if(result===NO_CHANGE)return {state:s,result:null};if(result?.then)throw Error('La transición de estado debe ser síncrona.');s.revision++;await put('meta',s,'state');return {state:s,result};});
+export function changeState(fn,attachments){
+  const task=serial.then(async()=>{const s=await getState();const result=fn(s);if(result===NO_CHANGE)return {state:s,result:null};if(result?.then)throw Error('La transición de estado debe ser síncrona.');s.revision++;
+    if(attachments){
+      const db=await openDB(),tx=db.transaction(['meta','files','parts'],'readwrite'),end=done(tx);
+      try{
+        for(const f of attachments.files)tx.objectStore('files').add(f);
+        for(const p of attachments.parts)tx.objectStore('parts').add(p);
+        tx.objectStore('meta').put(s,'state');await end;
+      }catch(e){try{tx.abort();}catch{}await end.catch(()=>{});throw e;}
+    }else await put('meta',s,'state');
+    return {state:s,result};});
   serial=task.catch(()=>{});return task;
 }
 export async function beginFile(meta,owner){

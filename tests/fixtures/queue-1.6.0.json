@@ -1,0 +1,94 @@
+{
+  "version": 4,
+  "revision": 0,
+  "cancelEpoch": 0,
+  "paused": true,
+  "reason": "",
+  "jobs": [
+    {
+      "id": "7f229ee9-2086-426b-8581-c92efb6d2076",
+      "requestId": null,
+      "conversationId": "11111111-1111-4111-8111-111111111111",
+      "text": "intent",
+      "doc": null,
+      "files": [],
+      "model": null,
+      "options": [],
+      "createdAt": 1000,
+      "status": "submitting",
+      "reason": "",
+      "attempt": {
+        "token": "test-attempt",
+        "tabId": 4,
+        "startedAt": 2000,
+        "beforeUser": null,
+        "beforeFinal": null,
+        "clickedAt": 2500
+      }
+    },
+    {
+      "id": "ffda58d6-eabe-4944-8718-aaa0dd564664",
+      "requestId": null,
+      "conversationId": "11111111-1111-4111-8111-111111111111",
+      "text": "follow up",
+      "doc": null,
+      "files": [],
+      "model": null,
+      "options": [],
+      "createdAt": 3000,
+      "status": "queued",
+      "reason": "",
+      "attempt": null,
+      "flow": {
+        "nodes": [
+          {
+            "operator": "contains",
+            "url": "https://chatgpt.com/c/11111111-1111-4111-8111-111111111111",
+            "text": "follow up",
+            "yes": 0,
+            "no": 0,
+            "match": "",
+            "engine": "",
+            "effort": ""
+          }
+        ],
+        "step": 1,
+        "left": 2,
+        "id": "8624b08e-8856-4bf3-aebc-568b2daaf99f",
+        "budget": {
+          "minutes": 0,
+          "failures": 0,
+          "errors": 0,
+          "deadline": 0
+        },
+        "fields": {}
+      },
+      "notBefore": 0
+    }
+  ],
+  "conversations": {
+    "11111111-1111-4111-8111-111111111111": {
+      "id": "11111111-1111-4111-8111-111111111111",
+      "url": "https://chatgpt.com/c/11111111-1111-4111-8111-111111111111",
+      "isNew": false,
+      "localId": null,
+      "title": "Synthetic",
+      "paused": false,
+      "reason": "",
+      "waiting": null,
+      "nextCheckAt": 0
+    }
+  },
+  "aliases": {},
+  "history": [],
+  "helpers": {},
+  "helper": null,
+  "draftBackups": {},
+  "settings": {
+    "idleMs": 1200,
+    "ackMs": 45000,
+    "uploadMs": 180000,
+    "checkMs": 10000,
+    "preserveModel": true
+  }
+}
