@@ -12,3 +12,25 @@ button,.button-link{font:13px/1.35 var(--q-font);display:inline-flex;align-items
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 
 .transfer main{padding-top:40px}.transfer .conversation{padding:20px;margin-top:22px}.transfer .conversation p,.transfer main>p{color:var(--muted)}
+
+/* Surfaces and queue state */
+:root{--bg:#151719;--panel:#1e2124;--soft:#292d31;--hover:#343a3e;--muted:#aeb6bc;--line:#ffffff20;--accent:#70dfc6;--tint:#153c36;--warning:#ffc684;--q-danger:var(--danger)}
+@media(prefers-color-scheme:light){:root{--bg:#f6f8f8;--panel:white;--soft:#eef2f3;--hover:#e6ecee;--muted:#54616b;--line:#dde4e6;--accent:#076a59;--tint:#d9f4ec;--warning:#90500b}}
+.app-header{padding-bottom:32px}.version{background:var(--soft);border-radius:6px;padding:2px 6px}
+#pause:not(:disabled){background:var(--fg);color:var(--bg);font-weight:600}
+#pause:not(:disabled):hover{opacity:.86}
+.search-toolbar{padding-bottom:18px}.search-field:focus-within{border-color:var(--accent)}
+.filters{background:var(--soft);padding:4px;border-radius:13px}
+.filters button[aria-pressed=true]{background:var(--panel);box-shadow:0 1px 3px #0001}
+.filters button[aria-pressed=true] span{background:var(--tint);color:var(--accent);border-radius:6px;padding:1px 5px}
+.conversation,.empty{background:var(--panel);box-shadow:0 3px 10px #00000006}
+.conversation{container-type:inline-size}.conversation h3{font-size:16px}
+.subtitle{display:flex;align-items:center;gap:7px}
+.subtitle:before{content:'';width:7px;height:7px;flex-shrink:0;border-radius:50%;background:var(--accent)}
+.conversation[data-tone=paused] .subtitle:before{background:var(--muted)}
+.conversation[data-tone=review] .subtitle:before{background:var(--warning)}
+.conversation[data-tone=review] .subtitle{color:var(--warning)}
+.conversation-note{padding:8px 10px;background:var(--soft);border-radius:9px}
+.conversation-controls button[data-icon=play]{color:var(--accent);background:var(--tint)}
+.conversation-controls button[data-icon=trash]:hover{color:var(--danger)}
+@media(max-width:440px){.filters{gap:1px}.filters button{padding-inline:4px}.app-header{padding-bottom:22px}}

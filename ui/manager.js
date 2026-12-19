@@ -48,11 +48,15 @@
     const nodes=[];
     for(const g of groups){
       const c=g.conversation;let v=views.get(c.id);if(!v){v=makeGroup(c);views.set(c.id,v);}v.c=c;
+      v.node.dataset.tone=g.all.some(j=>V.phase(j).attention)?'review':state.paused||c.paused?'paused':'active';
       V.text(v.title,c.title||'Conversación');
       const filtered=g.jobs.length!==g.all.length;
       V.text(v.sub,`${filtered?`${g.jobs.length} de ${g.all.length}`:g.all.length} pendiente${g.all.length===1?'':'s'} · ${V.queueStatus(c,g.all,{paused:state.paused})}`);
-      const pause=V.pauseAction(c);v.pause.title=pause.label;v.pause.setAttribute('aria-label',pause.label);V.setIcon(v.pause,pause.icon);v.pause.disabled=false;v.clear.disabled=!g.all.length;
-      V.text(v.note,c.reason||'');v.note.hidden=!c.reason;
+      const pause=V.pauseAction(c);v.pause.title=pause.label;v.pause.setAttribute('aria-label',pause.label);V.setIcon(v.pause,pause.icon);v.pause.disabled=V.reviewBlocksResume(c,g.all);
+      if(v.pause.disabled)v.pause.title='Revisa los mensajes marcados antes de reanudar';
+      v.clear.disabled=!g.all.length;
+      const note=v.pause.disabled?'Cola en pausa. Revisa los mensajes marcados para continuar.':g.all.some(j=>j.reason===c.reason)?'':c.reason;
+      V.text(v.note,note||'');v.note.hidden=!note;
       const positions=new Map(g.all.map((j,i)=>[j.id,i]));v.list.update(g.jobs,{paused:state.paused||c.paused,positions});nodes.push(v.node);
     }
     // Keep filtered groups cached without touching their row identity. Their data

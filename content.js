@@ -29,7 +29,7 @@
   const b=element('button',icon||label);b.type='button';b.title=label;b.setAttribute('aria-label',label);
   b.addEventListener('click',()=>Promise.resolve().then(action).catch(e=>notify(e.message)));return b;
  }
- const paths={pause:'M7 4v12M13 4v12',play:'m7 4 9 6-9 6z',trash:'M3 5h14M8 5V3h4v2M5 5l1 12h8l1-12M8 8v6M12 8v6',open:'M4 4h5M4 4v12h12v-5M11 3h6v6M17 3l-8 8',remove:'m5 5 10 10M5 15 15 5',edit:'m4 13 9-9 3 3-9 9-4 1z',retry:'M16 6a7 7 0 1 0 1 6M16 2v5h-5'};
+ const paths={fold:'m5 12 5-5 5 5',unfold:'m5 8 5 5 5-5',pause:'M7 4v12M13 4v12',play:'m7 4 9 6-9 6z',trash:'M3 5h14M8 5V3h4v2M5 5l1 12h8l1-12M8 8v6M12 8v6',open:'M4 4h5M4 4v12h12v-5M11 3h6v6M17 3l-8 8',remove:'m5 5 10 10M5 15 15 5',edit:'m4 13 9-9 3 3-9 9-4 1z',retry:'M16 6a7 7 0 1 0 1 6M16 2v5h-5'};
  function setIcon(b,name){
   if(b.dataset.icon===name)return;b.dataset.icon=name;
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 20 20');svg.setAttribute('width','16');svg.setAttribute('height','16');svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','1.4');svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');svg.setAttribute('aria-hidden','true');
@@ -65,6 +65,14 @@
     .bar button:hover{background:var(--q-hover);color:var(--q-fg)}.bar button:focus-visible{outline:2px solid var(--q-fg);outline-offset:2px}.bar button:disabled{opacity:.4;cursor:default}
     .list{max-height:min(35vh,340px);overflow:auto;scrollbar-width:thin;scrollbar-color:var(--q-line) transparent;overscroll-behavior:contain}.queue-notice{font-size:11px;color:var(--q-muted);padding:5px 0;white-space:pre-wrap;overflow-wrap:anywhere}
     .panel .cq-job{padding:9px 0}.panel .cq-text{font-size:13px;line-height:1.55}
+    .panel{border:1px solid var(--q-line);border-radius:17px;margin-bottom:8px;padding:5px 12px;container-type:inline-size;background:var(--q-bg);--q-warning:light-dark(#94500b,#ffc478)}
+    .bar{padding:0;gap:3px}.status{color:var(--q-fg);font-weight:550;overflow-wrap:anywhere}
+    .status::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:light-dark(#077c70,#55d4be);margin-right:8px;vertical-align:1px}
+    .status[data-tone=review]::before,.status[data-tone=paused]::before{background:var(--q-warning)}
+    .bar button[data-icon=play]{background:var(--q-soft);color:var(--q-fg)}
+    .bar button[data-icon=trash]:hover{color:light-dark(#ac332c,#ffa298)}
+    .queue-notice{font-size:12px;padding:6px 8px;background:var(--q-soft);border-radius:8px;margin-block:4px}
+    .list{scrollbar-gutter:stable;scrollbar-color:var(--q-muted) transparent}
     @media(hover:none),(pointer:coarse){.bar button{width:36px;height:36px}}
     @media(max-width:440px){.panel{padding-inline:4px}.bar{gap:0}.status{font-size:11px}.list{max-height:36vh}.panel .cq-job{padding:8px 0}}
    `;
@@ -76,7 +84,16 @@
     if(confirm(`¿Vaciar toda la cola? Se eliminarán ${n} pendientes de todas las conversaciones y sus archivos locales. No se detiene la respuesta en curso.`)){await rpc('CLEAR_ALL');for(const d of uiDrafts.values())d.clear();jobList?.discardEdits();await refresh();}
    },'trash');
    const all=iconButton('Todas las colas',()=>rpc('OPEN_MANAGER'),'open');
-   bar.append(statusNode,pauseButton,clearButton,all);list=element('div',undefined,'list');noticeNode=element('div','','queue-notice');noticeNode.hidden=true;panel.append(bar,list,noticeNode);shadow.append(style,V.style(),panel);
+   const fold=iconButton('Plegar cola',()=>{
+    const collapsed=!list.hidden;
+    if(collapsed&&jobList.editing){notify('Guarda o cancela la edición antes de plegar la cola.');return;}
+    list.hidden=collapsed;noticeNode.hidden=collapsed||!noticeNode.textContent;
+    fold.title=collapsed?'Desplegar cola':'Plegar cola';
+    fold.setAttribute('aria-label',fold.title);fold.setAttribute('aria-expanded',String(!collapsed));
+    setIcon(fold,collapsed?'unfold':'fold');
+   },'fold');
+   fold.setAttribute('aria-expanded','true');fold.setAttribute('aria-controls','cq-items');
+   bar.append(fold,statusNode,pauseButton,all,clearButton);list=element('div',undefined,'list');list.id='cq-items';noticeNode=element('div','','queue-notice');noticeNode.hidden=true;panel.append(bar,list,noticeNode);shadow.append(style,V.style(),panel);
    if(!uiDrafts.has(cid))uiDrafts.set(cid,new Map());
    jobList=V.createJobList(list,{rpc,notify,refresh,compact:true,drafts:uiDrafts.get(cid),isAlive:()=>!disposed});
   }
@@ -92,13 +109,15 @@
   if(state.isHelper||(!jobs.length&&!hasEdit)){unmount();return;}
   if(!document.body||!mount(cid))return;
   const V=globalThis.CQView,paused=state.paused||c?.paused;
+  statusNode.dataset.tone=jobs.some(j=>['held','uncertain','error'].includes(j.status))?'review':paused?'paused':'active';
   V.text(statusNode,jobs.length?`${jobs.length} en cola · ${V.queueStatus(c,jobs,{paused:state.paused,busy:snap.state==='busy'})}`:'Edición sin guardar');
   const pause=V.pauseAction(c,state.paused,true);
-  pauseButton.title=pause.label;pauseButton.setAttribute('aria-label',pause.label);setIcon(pauseButton,pause.icon);pauseButton.disabled=false;
+  pauseButton.title=pause.label;pauseButton.setAttribute('aria-label',pause.label);setIcon(pauseButton,pause.icon);pauseButton.disabled=!pause.global&&V.reviewBlocksResume(c,jobs);
+  if(pauseButton.disabled)pauseButton.title='Revisa los mensajes marcados antes de reanudar';
   clearButton.disabled=saving||!state.jobs.length;
   jobList.update(jobs,{paused});
   const annotationWait=!saving&&!paused&&jobs.some(j=>j.status==='queued')&&snap.attachments.annotationError;
-  const reason=String(annotationWait?'La cola espera: el borrador contiene anotaciones nativas y se conserva intacto.':c?.reason||'');V.text(noticeNode,reason.startsWith('Esperando al navegador:')?'Reconectando con el chat. Los mensajes siguen guardados.':reason);noticeNode.title=reason;noticeNode.hidden=!reason;
+  const reason=V.reviewBlocksResume(c,jobs)?'Cola en pausa. Revisa los mensajes marcados para continuar.':String(annotationWait?'La cola espera: el borrador contiene anotaciones nativas y se conserva intacto.':c?.reason||'');V.text(noticeNode,reason.startsWith('Esperando al navegador:')?'Reconectando con el chat. Los mensajes siguen guardados.':reason);noticeNode.title=reason;noticeNode.hidden=list.hidden||!reason;
  }
  async function enqueue(trigger,expected){
   if(saving||state?.isHelper||document.querySelector('[data-cq-reservation]'))return;saving=true;

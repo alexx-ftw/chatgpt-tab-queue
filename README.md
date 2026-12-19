@@ -42,6 +42,12 @@ v0.5.1 database/client modules. It is a data-transfer tool, not an updater.
 Transfer files contain private data: never upload them to this repository.
 The transfer screen currently caps total attachment data at 256 MiB.
 
+## v0.8.0 · Panel de colas
+
+La flecha pliega los mensajes sin pausar los envíos. «Ver más» despliega las vistas previas largas. Los controles de edición, copia y retirada permanecen visibles. Si un mensaje bloquea la reanudación, revisa su aviso y comprueba el historial antes de reintentar o confirmar.
+
+[Ver el panel de ChatGPT](docs/panel-v080.png) · [Ver todas las colas](docs/manager-v080.png)
+
 ## v0.7.10 · Reanudación con sugerencias
 
 Al preparar un envío sobre una sugerencia provisional, la cola espera a que desaparezca y comprueba el texto antes de pulsar Enviar. Si falla la restauración, el aviso incluye el motivo disponible.
