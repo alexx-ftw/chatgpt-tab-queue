@@ -44,3 +44,29 @@ test('versions are bounded, revision checked and restored paused',()=>{
  reviewAction(s,args,100);assert.equal(j.text,'6');assert.ok(s.conversations[a].paused);
  assert.throws(()=>reviewAction(s,args,101));
 });
+test('undo restores the interrupted flag, interleaved order and held neighbors',()=>{
+ const s=seed(),b='22222222-2222-4222-8222-222222222222';
+ s.conversations[a].interrupted=false;
+ s.jobs[2].status='held';
+ const other=addJob(s,{target:{id:b,url:'https://chatgpt.com/c/'+b},text:'B',files:[]});
+ s.jobs.splice(1,0,s.jobs.pop());const ids=s.jobs.map(j=>j.id);
+ reversible(s,[a],'Retirada',()=>batch(s,{action:'remove',ids:[ids[0]]},1),1);
+ restoreChange(s,s.undoChange.token,3);
+ assert.deepEqual(s.jobs.map(j=>j.id),ids);assert.equal(s.conversations[a].interrupted,false);
+ assert.equal(s.jobs[3].status,'held');assert.equal(s.jobs[1],other);
+});
+test('undo does not overwrite resolved text when a preparation is returned to queued',()=>{
+ const s=seed();reversible(s,[a],'Orden',()=>s.jobs.reverse(),1);
+ s.jobs[0].text='resolved';s.jobs[0].boundReply={user:'a',final:'b'};
+ assert.throws(()=>restoreChange(s,s.undoChange.token,2));
+});
+test('opposing instructions flag every matching row',()=>{
+ const s=seed();s.jobs[2].text=s.jobs[0].text;s.jobs.reverse();
+ s.jobs.push({...s.jobs.at(-1),id:'third',text:'No publiques el informe'});
+ assert.equal(conflicts([s.jobs[0],s.jobs[2],s.jobs[3]]).size,3);
+});
+test('prefix records original text and repeated batch requests are harmless',()=>{
+ const s=seed(),j=s.jobs[0],p={action:'prefix',ids:[j.id],prefix:'Check ',requestId:'same'};
+ batch(s,p,1);batch(s,p,2);
+ assert.equal(j.text,'Check Publica el informe');assert.equal(j.versions[0].text,'Publica el informe');
+});

@@ -106,6 +106,7 @@ export function acknowledge(s,id,user,snapshot,now=Date.now()) {
   c.lastDelivery={jobId:j.id,receiptId:user.id};
   c.waiting={receiptId:user.id,beforeFinal:j.attempt.beforeFinal,sawBusy:snapshot.state==='busy',since:now};
   if(j.account)c.waiting.account=j.account;
+  c.waiting.measuredModel={engine:snapshot.model?.engine||null,effort:snapshot.model?.effort||null};
   if(j.flow)c.waiting.flow=j.flow;
   if(j.recurrence){c.waiting.cid=cid;c.waiting.recurrence={...j.recurrence,text:j.text,id:j.recurrence.id||j.id};}
   c.nextCheckAt=0;
@@ -155,6 +156,8 @@ export function reconcileWait(s,id,snap,now=Date.now()) {
     if(w.since&&now>w.since){
       const samples=[...(c.responseTimes||[]),now-w.since].slice(-30);
       c.responseTimes=samples;c.completedAt=now;
+      const h=s.history.find(h=>h.id===c.lastDelivery?.jobId);
+      if(h&&w.measuredModel){h.duration=now-w.since;h.engine=w.measuredModel.engine;h.effort=w.measuredModel.effort;}
     }
     c.completedJob=c.lastDelivery?.jobId;c.interrupted=false;
     c.waiting=null;c.nextCheckAt=now;return true;
@@ -179,6 +182,7 @@ function isolateInterruptedJobs(s){
 export function recoverAfterRestart(s) {
   migrateState(s);
   isolateInterruptedJobs(s);
+  for(const j of s.jobs)delete j.grace;
   interruptQueueEdits(s);
   // Destinations/leases belong to the previous browser session, not the queue.
   s.helper=null;s.helpers={};
@@ -201,6 +205,7 @@ export function clearQueue(s,conversationId=null){
 
 /** An extension upgrade is not a browser restart. Keep safe queues and manual pauses. */
 export function recoverAfterUpdate(s){
+  for(const j of s.jobs)delete j.grace;
   migrateState(s);
   interruptQueueEdits(s,'La edición se interrumpió durante la actualización. Revisa el pendiente antes de reanudar.');
   for(const j of s.jobs){

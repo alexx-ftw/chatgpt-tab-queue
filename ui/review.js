@@ -1,4 +1,5 @@
 (()=>{
+ const tr=t=>globalThis.CQTranslate?.(t)||t;
  const $=id=>document.getElementById(id),{rpc}=CQClient;
  const make=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;return n;};
  let state,refresh,report,key='',recording=false;
@@ -21,11 +22,11 @@
   }
   const next=JSON.stringify(columns);if(key===next)return;key=next;
   target.replaceChildren(...columns.map((rows,i)=>{
-   const col=make('div','');col.append(make('strong',['Pendientes','En curso','Revisar','Completadas'][i]+' · '+rows.length));
+   const col=make('div','');col.append(make('strong',tr(['Pendientes','En curso','Revisar','Completadas'][i])+' · '+rows.length));
    for(const [id,title,n,reason] of rows){
     const b=make('button',title+(n?' · '+n:''));b.title=reason||title;
     if(i===3&&state.conversations[id].kind!=='dot'&&!state.conversations[id].isNew){
-     const reuse=make('button','Usar respuesta en otro chat');reuse.onclick=run(()=>useReply(id));col.append(b,reuse);
+     const reuse=make('button',tr('Usar respuesta en otro chat'));reuse.onclick=run(()=>useReply(id));col.append(b,reuse);
     }else col.append(b);
     b.onclick=run(()=>rpc('OPEN_CHAT',{conversationId:id}));
    }

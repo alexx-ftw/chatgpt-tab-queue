@@ -36,7 +36,7 @@
   function render(){
     if(!state)return;
     $('new-plan').disabled=false;
-    for(const k of ['questions','contradictions','minimal','notifications','unattended','monitor','recovery','archive','compact','floating','badges','duplicates'])$(k).checked=!!state.settings[k];
+    for(const k of ['loopGuard','focusMode','decisionsOnly','questions','contradictions','minimal','notifications','unattended','monitor','recovery','archive','compact','floating','badges','duplicates'])$(k).checked=!!state.settings[k];
     const count=state.jobs.length,totalGroups=new Set(state.jobs.map(j=>j.conversationId)).size;
     const shortcut=state.settings.shortcut||'Tab';
     if(![...$('shortcut').options].some(o=>o.value===shortcut))$('shortcut').add(new Option(shortcut,shortcut));
@@ -60,7 +60,10 @@
       const filtered=g.jobs.length!==g.all.length;
       if(!v.progress){v.progress=document.createElement('progress');v.progress.setAttribute('aria-label','Progreso de la cola');v.title.parentElement.append(v.progress);}
       const remaining=g.all.length+Number(!!c.waiting);
-      v.progress.max=Math.max(v.progress.max,remaining);v.progress.value=v.progress.max-remaining;
+      const members=new Set(g.all.map(j=>j.id));if(c.waiting)members.add(c.lastDelivery?.jobId||c.waiting.receiptId);
+      if(!v.members||![...members].some(id=>v.members.has(id)))v.progress.max=remaining;
+      else v.progress.max=Math.max(v.progress.max,remaining);
+      v.members=members;v.progress.value=v.progress.max-remaining;
       v.progress.hidden=v.progress.max<2;
       V.text(v.sub,`${filtered?`${g.jobs.length} de ${g.all.length}`:g.all.length} pendiente${g.all.length===1?'':'s'} · ${V.queueStatus(c,g.all,{paused:state.paused})}`);
       const samples=(c.responseTimes||[]).filter(n=>n>0&&n<86400000).sort((a,b)=>a-b);
@@ -71,7 +74,8 @@
       const pause=V.pauseAction(c);v.pause.title=pause.label;v.pause.setAttribute('aria-label',pause.label);V.setIcon(v.pause,pause.icon);v.pause.disabled=V.reviewBlocksResume(c,g.all);
       if(v.pause.disabled)v.pause.title='Revisa los mensajes marcados antes de reanudar';
       v.clear.disabled=!g.all.length;
-      const note=v.pause.disabled?'Cola en pausa. Revisa los mensajes marcados para continuar.':g.all.some(j=>j.reason===c.reason)?'':c.reason;
+      const left=Math.ceil(((g.all[0]?.grace?.until||0)-Date.now())/1000);
+      const note=left>0&&!state.paused&&!c.paused?'Envío en '+left+' s · Pausa para cancelar':v.pause.disabled?'Cola en pausa. Revisa los mensajes marcados para continuar.':g.all.some(j=>j.reason===c.reason)?'':c.reason;
       V.text(v.note,note||'');v.note.hidden=!note;
       const positions=new Map(g.all.map((j,i)=>[j.id,i]));const compact=count>120&&groups.length>5&&!$('search').value&&mode==='all'&&!v.expanded&&!v.list.editing;
       const perPage=compact?1:40,totalPages=Math.ceil(g.jobs.length/perPage);
@@ -100,7 +104,7 @@
       const waiting=Object.values(state.conversations).filter(c=>c.waiting).length;
       V.text(emptyText,filtered?'Prueba otra búsqueda o cambia el filtro. Tus mensajes siguen en la cola.':waiting?`${waiting} respuesta${waiting===1?' sigue':'s siguen'} en curso o pendiente de comprobar. No quedan mensajes en cola.`:'Escribe en ChatGPT y pulsa Tab para guardar tu siguiente mensaje.');reset.hidden=!filtered;nodes.push(empty);
     }
-    V.sync($('queues'),nodes);CQActions(state,refresh,report);CQMore(state,refresh,report);CQReview(state,refresh,report);CQCommands(state);renderBackups();
+    V.sync($('queues'),nodes);CQActions(state,refresh,report);CQMore(state,refresh,report);CQReview(state,refresh,report);CQAssist(state,refresh,report);CQCommands(state);renderBackups();
     if(state.reason&&$('notice-wrap').hidden)notice(state.reason);
   }
   function renderBackups(){
@@ -160,7 +164,7 @@
     const result=await rpc('COMPATIBILITY');
     V.text($('compat-result'),result.length?result.map((r,i)=>(i+1)+'. '+r).join('\n'):'Abre ChatGPT para comprobar el editor.');
   });
-  for(const key of ['questions','contradictions','minimal','notifications','unattended','monitor','recovery','archive','compact','floating','badges','duplicates'])$(key).onchange=async()=>{
+  for(const key of ['loopGuard','focusMode','decisionsOnly','questions','contradictions','minimal','notifications','unattended','monitor','recovery','archive','compact','floating','badges','duplicates'])$(key).onchange=async()=>{
     const checked=$(key).checked;
     try{
       if(key==='notifications'&&checked&&!await chrome.permissions.request({permissions:['notifications']}))throw Error('Permiso de notificaciones no concedido.');
@@ -173,9 +177,19 @@
   };
   $('preserve').addEventListener('change',()=>rpc('SETTINGS',{preserveModel:$('preserve').checked}).catch(e=>{report(e);load();}));
   async function updateInfo(){const i=await rpc('UPDATE_INFO');V.text($('version'),'v'+i.version);V.text($('update-status'),i.pending?`Versión ${i.pending} descargada. Se aplicará cuando termine el envío o la edición.`:updateMessage||'El navegador gestiona las actualizaciones del paquete firmado.');
+   if(i.channel&&state?.settings.channel)CQChannel(i);
    if(i.last)V.text($('update-status'),$('update-status').textContent+' · Última consulta manual '+new Date(i.last.at).toLocaleString()+' · '+({throttled:'Limitada por el navegador',no_update:'Sin novedades',update_available:'Disponible '+i.last.version}[i.last.status]||i.last.status));}
   $('check-update').addEventListener('click',()=>runButton($('check-update'),async()=>{const r=await rpc('CHECK_UPDATE');updateMessage=r.status==='update_available'?'Actualización descargada. Se aplicará cuando sea seguro.':r.status==='throttled'?'El navegador ya lo ha comprobado recientemente. Espera antes de volver a intentarlo.':'No hay una versión nueva disponible.';await updateInfo();}));
   chrome.runtime.onMessage.addListener(m=>{if(m?.channel==='cq2'&&m.type==='STATE_CHANGED')load();});
   load();updateInfo().catch(report);setInterval(()=>{load();activity();},5000);
+  setInterval(()=>{
+   if(document.hidden||!state?.settings.delay||state.paused)return;
+   for(const [id,v] of views){
+    const first=state.jobs.find(j=>j.conversationId===id);
+    if(!first?.grace||state.conversations[id]?.paused)continue;
+    const left=Math.ceil((first.grace.until-Date.now())/1000);
+    V.text(v.note,left>0?'Envío en '+left+' s · Pausa para cancelar':'Comprobando envío…');
+   }
+  },1000);
   window.addEventListener('input',activity);window.addEventListener('pagehide',()=>rpc('UI_ACTIVITY',{editing:false}).catch(()=>{}));
 })();

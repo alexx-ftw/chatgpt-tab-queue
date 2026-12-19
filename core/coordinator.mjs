@@ -1,3 +1,4 @@
+import {flowMark,isDecision,waitGrace} from './assist.mjs';
 import {asks,reversible} from './review.mjs';
 import {logChanges,mismatch} from './control.mjs';
 import {nextStep} from './flows.mjs';
@@ -166,6 +167,7 @@ export function createCoordinator({store,io}) {
   }
   async function pause(conversationId=null){
     const {result:preparing}=await change(s=>{const id=s.aliases[conversationId]||conversationId;if(id){const c=s.conversations[id];if(c){retainPause(c);c.paused=true;c.reason='Pausa manual';}}else{s.paused=true;s.reason='Pausa manual';}
+      for(const j of s.jobs)if(!id||j.conversationId===id)delete j.grace;
       return s.jobs.filter(j=>j.status==='preparing'&&(!id||j.conversationId===id));});
     for(const j of preparing){await tidy(j);await mutateAttempt(j.id,x=>{x.status='queued';x.attempt=null;});}
   }
@@ -558,11 +560,20 @@ export function createCoordinator({store,io}) {
           const latest=await io.page(tab.id,{cmd:'inspect',conversationId:cid});
           if(!latest?.ready||mismatch(c,w,latest)||latest.pathId!==cid||latest.state!=='idle'||latest.blocked||latest.finalId!==snap.finalId||latest.lastUser?.id!==w.receiptId)return;
         }
+        const mark=reply?.text&&node?await flowMark(w.flow,reply.text):null;
         const {result:finished}=await change(state=>{
           const lane=state.conversations[cid],current=lane?.waiting;
           if(!current||current.receiptId!==w.receiptId)return false;
           if((current.flow||current.recurrence)&&(state.paused||lane.paused))return false;
           if(current.flow&&current.flow.id!==w.flow?.id)return false;
+          if(mark&&current.flow&&state.settings.loopGuard){
+            const recent=current.flow.recent||[];
+            if(recent.includes(mark)&&current.flow.reviewed!==snap.finalId){
+              current.flow.reviewed=snap.finalId;current.finished=true;
+              lane.paused=true;lane.reason='Respuesta repetida en el mismo paso. Revisa antes de reanudar el flujo.';return false;
+            }
+            current.flow.recent=[mark,...recent].slice(0,24);
+          }
           if(!reconcileWait(state,cid,snap,now()))return false;
           if(current.flow||current.recurrence){
             try{nextStep(state,current,snap,reply,now());}
@@ -633,9 +644,12 @@ export function createCoordinator({store,io}) {
     if(!sameConfiguration(candidate,snap,s.settings)){await note(cid,'El modelo o las herramientas cambiaron desde que se encoló el mensaje. No se modificarán tus controles automáticamente.');return;}
     if(!await live(candidate.id,'queued'))return;
     const initialQuestions=s.settings.questions,turnKey=JSON.stringify([candidate.id,candidate.editRevision||0,snap.lastUser?.id,snap.finalId]);
+    if(candidate.grace?.key===turnKey&&candidate.grace.seconds===s.settings.delay&&candidate.grace.until>now()){
+      io.wakeAt?.(cid,candidate.grace.until);return;
+    }
     if(s.settings.questions&&c.kind!=='dot'&&snap.lastUser?.id&&c.approvedTurn!==turnKey){
       const answer=snap.finalId&&await io.page(tab.id,{cmd:'readReply',account:candidate.account||c.account||snap.account,conversationId:cid,beforeUser:snap.lastUser.id,finalId:snap.finalId});
-      if(!answer?.text||answer.id!==snap.finalId||asks(answer.text)){
+      if(!answer?.text||answer.id!==snap.finalId||asks(answer.text)&&(!s.settings.decisionsOnly||isDecision(answer.text))){
         await change(state=>{
           const lane=state.conversations[cid],first=state.jobs.find(x=>x.conversationId===cid);
           if(!lane||lane.paused||state.paused||!state.settings.questions||first?.id!==candidate.id||first.status!=='queued')return;
@@ -644,6 +658,7 @@ export function createCoordinator({store,io}) {
         });return;
       }
     }
+
     let resolved=candidate.text,issue='',stop='',digest;
     if(candidate.link){
       const reply=await io.page(tab.id,{cmd:'readReply',account:candidate.account||c.account||snap.account,conversationId:cid,beforeUser:snap.lastUser?.id,finalId:snap.finalId});
@@ -651,16 +666,19 @@ export function createCoordinator({store,io}) {
         resolved=resolveReply(candidate,c,snap,reply);
         if(candidate.run){
           digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(reply.text.trim().toLowerCase().replace(/\s+/g,' '))))).join('.');
-          stop=stopReason(candidate.run,reply.text,c.previousDigest?.id===candidate.run.id&&c.previousDigest.value===digest);
+          stop=stopReason(candidate.run,reply.text,c.previousDigest?.id===candidate.run.id&&c.previousDigest.value===digest,s.settings.questions&&s.settings.decisionsOnly&&!isDecision(reply.text)||c.approvedTurn===turnKey);
         }
       }catch(e){issue=e.message;}
     }
     if(candidate.boundReply&&(candidate.boundReply.user!==snap.lastUser?.id||candidate.boundReply.final!==snap.finalId))issue='La respuesta vinculada ha cambiado. Revisa el mensaje.';
 
-    await change(s=>{
+    const transition=await change(s=>{
       const x=find(s,candidate.id);if(!x||x.status!=='queued'||s.paused||s.conversations[cid]?.paused||io.captureActive?.(cid))return;
       if(x.conversationId!==cid||s.jobs.find(k=>k.conversationId===cid)!==x||x.editRevision!==candidate.editRevision||x.notBefore>now())return;
       if(!available(s,cid)||!readyAfter(s,x)||x.expiresAt<=now()||s.settings.questions!==initialQuestions)return;
+      if(!stop&&!issue&&waitGrace(x,s.settings,turnKey,now())){
+        s.conversations[cid].reason='Envío pendiente de confirmación automática.';return x.grace.until;
+      }
       delete s.conversations[cid].approvedTurn;
       s.conversations[cid].reason='';
       if(stop){
@@ -682,6 +700,7 @@ export function createCoordinator({store,io}) {
       if(snap.account){s.conversations[cid].account??=snap.account;x.account??=snap.account;}
       markPreparing(s,x.id,tab.id,snap,now()).attempt.stage='model';if(s.helpers[cid])s.helpers[cid].jobId=x.id;
     });
+    if(transition.result)io.wakeAt?.(cid,transition.result);
   }
   async function tick(){
     if(maintenance)return;

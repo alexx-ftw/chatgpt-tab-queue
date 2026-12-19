@@ -112,3 +112,8 @@ button,.button-link{font:13px/1.35 var(--q-font);display:inline-flex;align-items
 #board>div:nth-child(3) strong{color:var(--warning)}
 #board>div:nth-child(4) strong{color:#18a687}
 #board[hidden],.review-row[hidden],.page-nav[hidden],.conversation-title progress[hidden]{display:none}
+#local-entries section{padding:14px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#local-entries small{display:block;color:var(--muted)}
+#local-entries pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto}
+#local-entries button{margin-right:8px}
+#channel-info{overflow-wrap:anywhere;color:var(--muted)}

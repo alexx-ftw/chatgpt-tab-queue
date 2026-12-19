@@ -1,3 +1,4 @@
+import {matches} from './assist.mjs';
 import {addJob,targetFromURL} from './model.mjs';
 
 export function checkGraph(graph){
@@ -10,7 +11,8 @@ export function checkGraph(graph){
   if(!i&&n.text.includes('{{respuesta}}'))throw Error('El primer paso todavía no tiene respuesta anterior.');
   for(const key of ['yes','no'])if(!Number.isInteger(n[key])||n[key]<0||n[key]>graph.length)throw Error('El paso de destino no existe.');
   for(const [key,max] of [['match',500],['engine',150],['effort',40]])if(typeof n[key]!=='string'||n[key].length>max)throw Error('Revisa las opciones de cada paso.');
-  return {url:t.url,text:n.text,yes:n.yes,no:n.no,match:n.match.trim(),engine:n.engine.trim(),effort:n.effort};
+  if(n.operator&&!['contains','exact','starts','absent'].includes(n.operator))throw Error('Condición desconocida.');
+  return {operator:n.operator||'contains',url:t.url,text:n.text,yes:n.yes,no:n.no,match:n.match.trim(),engine:n.engine.trim(),effort:n.effort};
  });
  return nodes;
 }
@@ -50,7 +52,7 @@ export function nextStep(s,w,snap,reply,now){
  if(flow&&flow.left>1&&(flow.nodes[flow.step-1].yes||flow.nodes[flow.step-1].no)){
   const node=flow.nodes[flow.step-1];
   if(!snap.finalId||snap.finalId===w.beforeFinal||snap.lastUser?.id!==w.receiptId||reply?.id!==snap.finalId||!reply?.text?.trim()||reply.text.length>100000)throw Error('No se pudo verificar el último turno del flujo.');
-  const step=!node.match||reply.text.toLowerCase().includes(node.match.toLowerCase())?node.yes:node.no;
+  const step=matches(node,reply.text)?node.yes:node.no;
   if(step){
    const job=enqueue(s,{...flow,step,left:flow.left-1},now,reply.text);
    if(w.account)job.account=w.account;
