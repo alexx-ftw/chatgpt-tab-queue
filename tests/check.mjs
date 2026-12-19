@@ -2,6 +2,7 @@ import {readFileSync,existsSync,readdirSync,statSync} from 'node:fs';import {joi
 const base=new URL('..',import.meta.url).pathname;
 const manifest=JSON.parse(readFileSync(join(base,'manifest.json')));
 assert.equal(manifest.manifest_version,3);
+assert.equal(manifest.version_name,undefined,'Avoid stale browser labels: display the numeric manifest version directly');
 assert.deepEqual(manifest.host_permissions,['https://chatgpt.com/*']);
 assert.ok(!manifest.permissions.some(p=>['debugger','cookies','webRequest','nativeMessaging','history'].includes(p)));
 const paths=[manifest.background.service_worker,manifest.options_page,...Object.values(manifest.icons),...manifest.content_scripts.flatMap(c=>c.js)];
@@ -10,7 +11,7 @@ function walk(dir){return readdirSync(dir).filter(n=>n!=='node_modules'&&!n.star
 for(const file of walk(base)){
  if(/\.(js|mjs)$/.test(file)){execFileSync(process.execPath,['--check',file],{stdio:'pipe'});}
  if(/\.html$/.test(file)&&!file.includes('/fixtures/')){
-  const text=readFileSync(file,'utf8');for(const [,path] of text.matchAll(/(?:src|href)="([^"#]+)"/g))if(!path.includes('://'))assert.ok(existsSync(resolve(file,'..',path)),`Missing HTML asset: ${path}`);
+  const text=readFileSync(file,'utf8');for(const [,path] of text.matchAll(/(?:src|href)="([^"#]+)"/g))if(!path.includes('://'))assert.ok(existsSync(resolve(file,'..',path.split('#')[0])),`Missing HTML asset: ${path}`);
   assert.ok(!/<script\b[^>]*>\s*[^<\s]/i.test(text),'Inline script violates MV3 CSP');
  }
 }

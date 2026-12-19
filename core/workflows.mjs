@@ -5,6 +5,7 @@ export function schedulePlan(s,p,files,now){
  const existing=p.requestId&&s.jobs.find(j=>j.requestId===p.requestId);
  if(existing)return {id:existing.id,removed:[]};
  const count=p.count??1;
+ if(p.id&&s.jobs.some(j=>j.id===p.id&&(j.flow||j.recurrence)))throw Error('Retira la secuencia antes de cambiar el destino.');
  if(p.id&&s.jobs.find(j=>j.id===p.id)?.run)throw Error('Retira la repetición o edita el texto desde la lista.');
  if(!Number.isInteger(count)||count<1||count>10)throw Error('Elige entre 1 y 10 turnos.');
  if(p.text.includes('{{contador}}')){
@@ -78,7 +79,7 @@ export function batch(s,p,now){
    if(!p.prefix?.trim()||j.text.length+p.prefix.length>2000000)throw Error('Revisa el prefijo.');
    j.text=p.prefix+j.text;j.doc=null;j.editRevision=(j.editRevision||0)+1;
   }else if(['move','copy'].includes(p.action)){
-   if(j.link||j.run||j.boundReply||j.after||s.jobs.some(x=>x.link?.previous===j.id))throw Error('Revisa primero los enlaces de la secuencia.');
+   if(j.flow||j.recurrence||j.link||j.run||j.boundReply||j.after||s.jobs.some(x=>x.link?.previous===j.id))throw Error('Revisa primero los enlaces de la secuencia.');
    const copy=addJob(s,{target:c,text:j.text,files:j.files,model:j.model,options:j.options},now);
    copy.notBefore=j.notBefore||0;
    if(p.action==='move'){s.conversations[j.conversationId].interrupted=true;s.jobs.splice(s.jobs.indexOf(j),1);}

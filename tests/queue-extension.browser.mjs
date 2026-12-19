@@ -86,6 +86,68 @@ try {
  const restored=(await state()).jobs.at(-1);
  assert.equal(restored.files.length,1);assert.notEqual(restored.id,item.id);
  assert.equal((await state()).conversations[restored.conversationId].paused,true);
+ assert.equal(await page.evaluate(async()=>(await chrome.sidePanel.getOptions({})).path),'ui/manager.html');
+ assert.equal(await page.evaluate(()=>chrome.runtime.getManifest().version_name),undefined);
+ await page.locator('#new-plan').click();
+ await page.locator('#plan-text').evaluate(el=>{
+  const data=new DataTransfer();data.items.add(new File(['fixture'],'from-clipboard.txt',{type:'text/plain'}));
+  el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+ });
+ assert.equal(await page.locator('#plan-upload').evaluate(el=>el.files[0].name),'from-clipboard.txt');
+ await page.locator('#plan-close').click();
+ await closed();
+ await page.locator('#command-open').click();
+ await page.locator('#command-query').fill('Flujos');
+ await page.keyboard.press('Enter');
+ await page.waitForSelector('.step');
+ await page.locator('[data-field=url]').fill(next);
+ await page.locator('[data-field=text]').fill('Compara las dos alternativas');
+ await page.locator('#append').click();
+ await page.locator('[data-field=url]').nth(1).fill('https://chatgpt.com/c/11111111-1111-4111-8111-111111111111');
+ await page.locator('[data-field=text]').nth(1).fill('Revisa esta propuesta · {{respuesta}}');
+ await page.locator('[data-field=match]').first().fill('Propuesta');
+ await page.locator('#limit').fill('2');
+ page.once('dialog',d=>d.accept('Evaluación'));
+ await page.locator('#save').click();
+ await page.waitForSelector('#library option[value="0"]',{state:'attached'});
+ if(process.env.CQ_STUDIO_SCREEN)await page.screenshot({path:process.env.CQ_STUDIO_SCREEN,fullPage:true});
+ page.once('dialog',d=>d.accept());
+ await page.locator('#launch').click();
+ await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Guardado'));
+ assert.ok((await state()).jobs.at(-1).chain);
+ await page.locator('#mode-import').click();
+ await page.locator('#target').fill(next);
+ await page.locator('#format').selectOption('csv');
+ await page.locator('#input').fill('mensaje\n"un texto, con comas"\n<img src=x onerror=alert()>');
+ await page.waitForSelector('#preview article');
+ assert.equal(await page.locator('#preview img').count(),0);
+ page.once('dialog',d=>d.accept());
+ await page.locator('#launch').click();
+ await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Guardado'));
+ assert.equal((await state()).jobs.length,13);
+ await page.setViewportSize({width:340,height:780});
+ for(const mode of ['flow','import','health']){
+  await page.locator('#mode-'+mode).click();
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'narrow '+mode);
+ }
+ await page.locator('#snapshots').check();
+ await page.waitForFunction(async()=>!!(await chrome.storage.local.get('queueRecovery')).queueRecovery);
+ const check=await page.evaluate(async()=>{
+  const db=await import('/core/db.mjs'),{validateBackup,importBackup}=await import('/core/backup.mjs');
+  const data=(await chrome.storage.local.get('queueRecovery')).queueRecovery;
+  const snapshot=validateBackup(data);
+  const original=await db.readPart(data.files[0].id,0);
+  data.parts[0].data=data.parts[0].data.replace(/^./,s=>s==='A'?'B':'A');
+  let error;
+  try{await importBackup(data);}catch(e){error=e.message;}
+  const conn=await db.openDB(),tx=conn.transaction('parts','readwrite');
+  const bytes=original.slice(0);new Uint8Array(bytes)[0]^=1;
+  tx.objectStore('parts').put({fileId:data.files[0].id,index:0,bytes});
+  let detected=false;try{await db.readPart(data.files[0].id,0);}catch{detected=true;}
+  return [snapshot.state.paused,snapshot.state.jobs.length,detected,error];
+ });
+ assert.deepEqual(check.slice(0,3),[true,13,true]);assert.match(check[3],/dañado/);
+ console.log('PASS studio, responsive views, automation, CSV, backup, attachment integrity');
  console.log('PASS sequences, multi-chat, batch edits, archive restoration');
  console.log('PASS planning, attachment lifecycle, copy, move, schedule, model');
  console.log('PASS real extension: IndexedDB, preview, move, remove, undo with file, paused');

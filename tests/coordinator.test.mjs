@@ -383,3 +383,12 @@ test('repeating a planning request cannot multiply autonomous turns',async()=>{
  const f=fixture(),p=planned(A,{count:3});await f.c.plan(p,[]);await f.c.plan(p,[]);
  assert.equal(f.s.jobs.length,3);
 });
+test('a verified completed turn triggers exactly one flow step in the other chat',async()=>{
+ const {startFlow}=await import('../core/flows.mjs'),f=fixture();
+ const nodes=[A,B].map((id,i)=>({url:'https://chatgpt.com/c/'+id,engine:'',effort:'',text:i?'Revisa {{respuesta}}':'Analiza',match:'',yes:i?0:2,no:0}));
+ startFlow(f.s,{nodes,limit:2},100);await steps(f);
+ const page=f.io.page;f.io.page=(id,args)=>args.cmd==='readReply'?{id:'fresh',text:'Resumen'}:page(id,args);
+ Object.assign(f.pages.get(4),{state:'idle',finalId:'fresh'});
+ await steps(f);assert.equal(f.pages.get(8).lastUser.text,'Revisa Resumen');
+ assert.equal(f.calls.filter(x=>x[2]==='localSend').length,2);
+});

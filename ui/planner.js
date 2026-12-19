@@ -50,6 +50,7 @@
  dialog.oncancel=e=>{e.preventDefault();cancel();};$('plan-close').onclick=cancel;
  async function open(state,job=null){
   if(dialog.open||pending)return;
+  $('prompt-list').replaceChildren();$('md-preview').open=false;$('md-content').replaceChildren();
   form.reset();latest=state;error('');source=job;token=null;requestId=crypto.randomUUID();
   lock(true);dialog.showModal();
   try{

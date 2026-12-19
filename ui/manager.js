@@ -43,7 +43,7 @@
     for(const k of document.querySelectorAll('.current-key'))V.text(k,shortcut);
     if(!$('activity').hidden)renderActivity();
     V.text($('summary'),`${count} mensaje${count===1?'':'s'} pendiente${count===1?'':'s'} · ${totalGroups} conversación${totalGroups===1?'':'es'}${state.paused?' · En pausa':''}`);
-    V.text($('pause'),state.paused?'Reanudar todo':'Pausar todo');$('pause').disabled=!count&&!state.paused;$('clear').disabled=!count;$('preserve').checked=state.settings.preserveModel;
+    V.text($('pause'),state.paused?'Reanudar todo':'Pausar todo');$('pause').disabled=!count&&!state.paused&&!Object.values(state.conversations).some(c=>c.waiting?.chain);$('clear').disabled=!count;$('preserve').checked=state.settings.preserveModel;
     V.text($('count-all'),count);V.text($('count-paused'),state.jobs.filter(j=>state.paused||state.conversations[j.conversationId]?.paused).length);V.text($('count-review'),state.jobs.filter(j=>['held','error','uncertain'].includes(j.status)).length);
     for(const b of document.querySelectorAll('[data-filter]'))b.setAttribute('aria-pressed',String(b.dataset.filter===mode));
     $('search-clear').hidden=!$('search').value;
@@ -78,7 +78,7 @@
       const waiting=Object.values(state.conversations).filter(c=>c.waiting).length;
       V.text(emptyText,filtered?'Prueba otra búsqueda o cambia el filtro. Tus mensajes siguen en la cola.':waiting?`${waiting} respuesta${waiting===1?' sigue':'s siguen'} en curso o pendiente de comprobar. No quedan mensajes en cola.`:'Escribe en ChatGPT y pulsa Tab para guardar tu siguiente mensaje.');reset.hidden=!filtered;nodes.push(empty);
     }
-    V.sync($('queues'),nodes);CQActions(state,refresh,report);renderBackups();
+    V.sync($('queues'),nodes);CQActions(state,refresh,report);CQCommands(state);renderBackups();
     if(state.reason&&$('notice-wrap').hidden)notice(state.reason);
   }
   function renderBackups(){
