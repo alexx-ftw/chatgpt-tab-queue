@@ -123,7 +123,7 @@ function finishDelivered(s,i,j,c,now,manual=false){
     if(hasEdits(c)){c.editPause.resume=true;c.reason=EDIT_REASON;}
     else{c.paused=false;c.reason='';}
   }
-  // History is metadata only; sent text and file bytes are not retained in history.
+  if(s.settings.archive)(s.removals??=[]).push({sent:true,job:{...j,attempt:null,doc:null},expires:now+86400000});
   s.history.unshift({id:j.id,conversationId:cid,sentAt:now,fileCount:j.files.length,...(manual?{confirmation:'manual'}:{})});s.history=s.history.slice(0,100);
 }
 
@@ -149,6 +149,7 @@ export function reconcileWait(s,id,snap,now=Date.now()) {
       const samples=[...(c.responseTimes||[]),now-w.since].slice(-30);
       c.responseTimes=samples;c.completedAt=now;
     }
+    c.completedJob=c.lastDelivery?.jobId;c.interrupted=false;
     c.waiting=null;c.nextCheckAt=now;return true;
   }
   return false;
@@ -181,6 +182,7 @@ export function clearQueue(s,conversationId=null){
   const cid=s.aliases[conversationId]||conversationId;
   const removed=s.jobs.filter(j=>!cid||j.conversationId===cid);
   s.jobs=s.jobs.filter(j=>!removed.includes(j));s.cancelEpoch=(s.cancelEpoch||0)+1;
+  for(const j of removed)s.conversations[j.conversationId].interrupted=true;
   for(const j of removed)if(['submitting','uncertain'].includes(j.status)){
     const c=s.conversations[j.conversationId];retainPause(c);c.paused=true;
     c.reason='Cola vaciada durante un posible envío. Comprueba el chat antes de reanudar.';

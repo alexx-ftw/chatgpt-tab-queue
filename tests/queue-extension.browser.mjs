@@ -62,6 +62,31 @@ try {
  await page.locator('#plan-submit').click();await closed();
  assert.equal((await state()).jobs.at(-1).conversationId,'11111111-1111-4111-8111-111111111111');
  assert.equal((await state()).paused,true);
+ await page.locator('#new-plan').click();
+ await page.locator('#plan-url').fill(next);
+ await page.locator('#plan-text').fill('Revisa los cambios · {{contador}}');
+ await page.locator('#sequence summary').click();
+ await page.locator('#turns').fill('3');
+ await page.locator('#stop-phrase').fill('Pruebas superadas');
+ await page.locator('#extra input').first().check();
+ page.once('dialog',d=>d.accept());
+ await page.locator('#plan-submit').click();await closed();
+ assert.equal((await state()).jobs.length,10);
+ assert.equal((await state()).jobs.filter(j=>j.run).length,4);
+ await first.locator('.batch-check').check();
+ page.once('dialog',d=>d.accept('Revisar '));
+ await page.locator('.batch').getByText('Añadir prefijo').click();
+ await page.waitForFunction(()=>document.querySelector('.cq-text')&&document.body.innerText.includes('Revisar First'));
+ await page.evaluate(async()=>{await CQClient.rpc('SETTINGS',{archive:true});});
+ const item=(await state()).jobs.find(j=>j.text==='Revisar First');
+ await page.evaluate(async id=>{
+  await CQClient.rpc('DISCARD_JOB',{id});
+  await CQClient.rpc('RESTORE',{id});
+ },item.id);
+ const restored=(await state()).jobs.at(-1);
+ assert.equal(restored.files.length,1);assert.notEqual(restored.id,item.id);
+ assert.equal((await state()).conversations[restored.conversationId].paused,true);
+ console.log('PASS sequences, multi-chat, batch edits, archive restoration');
  console.log('PASS planning, attachment lifecycle, copy, move, schedule, model');
  console.log('PASS real extension: IndexedDB, preview, move, remove, undo with file, paused');
 }finally{await context.close()}

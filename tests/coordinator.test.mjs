@@ -330,3 +330,56 @@ test('offline before writing survives a long outage and resumes once',async()=>{
  f.pages.get(4).blocked=null;await steps(f);
  assert.equal(f.calls.filter(x=>x[2]==='localSend').length,1);
 });
+
+const planned=(id,overrides={})=>({mode:'create',url:'https://chatgpt.com/c/'+id,text:'Investiga',engine:'',effort:'',condition:'',stop:'Listo',requestId:crypto.randomUUID(),...overrides});
+test('priority and concurrency cover the full response, including after restart',async()=>{
+ const f=fixture();f.add(A);f.add(B);f.s.conversations[B].priority=1;f.s.settings.parallel=1;
+ await steps(f);assert.equal(f.s.jobs.length,1);assert.equal(f.s.jobs[0].conversationId,A);
+ recoverAfterRestart(f.s);await steps(f,4);assert.equal(f.s.jobs.length,1);
+ Object.assign(f.pages.get(8),{state:'idle',finalId:'complete'});await steps(f);assert.equal(f.s.jobs.length,0);
+});
+test('dependency waits for completion and rejects cycles atomically',async()=>{
+ const f=fixture();f.add(A);
+ await f.c.plan(planned(B,{after:A}),[]);
+ await assert.rejects(f.c.plan(planned(A,{after:B}),[]),/esperando/);
+ await steps(f);assert.equal(f.s.jobs.length,1);
+ Object.assign(f.pages.get(4),{state:'idle',finalId:'end'});await steps(f);assert.equal(f.s.jobs.length,0);
+});
+test('multiple destinations, counter, bounds and independent stop rules',async()=>{
+ const f=fixture();await assert.rejects(f.c.plan(planned(A,{count:11}),[]));
+ f.add(B);await f.c.plan(planned(A,{count:3,extra:[B,B],text:'N {{contador}}'}),[]);
+ assert.deepEqual(f.s.jobs.map(j=>j.text),['pendiente','N 1','Continúa','Continúa','N 2','Continúa','Continúa']);
+ assert.equal(f.s.jobs[5].link.previous,f.s.jobs[4].id);
+});
+for(const [answer,count] of [['LISTO',1],['¿Me confirmas?',1],['Más trabajo',2]])test('sequence stops safely on '+answer,async()=>{
+ const f=fixture();await f.c.plan(planned(A,{count:5}),[]);
+ const original=f.io.page;
+ f.io.page=(id,args)=>args.cmd==='readReply'?{text:answer,id:args.finalId}:original(id,args);
+ await steps(f);
+ for(let i=0;i<3;i++){Object.assign(f.pages.get(4),{state:'idle',finalId:'end'+i});await steps(f);}
+ assert.equal(f.calls.filter(x=>x[2]==='localSend').length,count);assert.equal(f.s.jobs.length,0);
+});
+test('opt-in recovery respects quota and can click at most once per receipt',async()=>{
+ const f=fixture();f.add();await steps(f);
+ const p=f.pages.get(4);Object.assign(p,{state:'unknown',text:'',recovery:'continue'});
+ await steps(f,2);f.s.settings.recovery=true;p.quota=true;await steps(f,2);
+ assert.ok(!f.calls.some(c=>c[2]==='recoverTurn'));
+ p.quota=false;await steps(f,5);assert.equal(f.calls.filter(c=>c[2]==='recoverTurn').length,1);
+});
+test('opt-in history keeps attachment bytes until expiration',async()=>{
+ const f=fixture();f.s.settings.archive=true;const j=f.add();j.files=[{id:'one',name:'one',size:1}];
+ f.files.set('one',{});await f.c.discard(j.id);await steps(f,20);assert.ok(f.files.has('one'));
+ for(let n=0;n<43201;n++)f.advance();await f.c.tick();assert.ok(!f.files.has('one'));
+});
+test('confirmed sends are recoverable only when archiving is enabled',async()=>{
+ for(const archive of [false,true]){
+  const f=fixture();f.s.settings.archive=archive;f.add(A,'private');await steps(f);
+  assert.equal(!!f.s.removals?.[0]?.sent,archive);
+  assert.equal(f.s.history[0].text,undefined);
+  if(archive){assert.equal(f.s.removals[0].job.attempt,null);await assert.rejects(f.c.undo(f.s.removals[0].job.id));}
+ }
+});
+test('repeating a planning request cannot multiply autonomous turns',async()=>{
+ const f=fixture(),p=planned(A,{count:3});await f.c.plan(p,[]);await f.c.plan(p,[]);
+ assert.equal(f.s.jobs.length,3);
+});

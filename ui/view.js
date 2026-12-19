@@ -144,7 +144,7 @@
     },null,error=>{host.remove();notify(error);});
     undo.style.cssText='font:600 14px system-ui;background:none;border:0;color:#83ebd1;cursor:pointer;padding:5px';
     box.append(el('span','Mensaje retirado'),undo);root.append(box);document.body.append(host);
-    setTimeout(()=>host.remove(),Math.max(0,result.expires-Date.now()));
+    setTimeout(()=>host.remove(),Math.min(15000,Math.max(0,result.expires-Date.now())));
   }
   function guidance(job){
     if(job.status==='uncertain')return 'Comprueba el historial del chat. Si ves el mensaje completo y la respuesta terminó, pulsa «Ya está enviado».';
@@ -218,6 +218,10 @@
       moves.append(v.up,v.down);read.append(moves);
       number.setAttribute('aria-expanded','false');
       number.onclick=()=>{moves.hidden=!moves.hidden;number.setAttribute('aria-expanded',String(!moves.hidden));};
+      node.oncontextmenu=e=>{
+        if(e.target.closest('input,textarea,button')||getSelection()?.toString()||number.disabled)return;
+        e.preventDefault();number.click();
+      };
       number.onkeydown=e=>{
         if(!e.altKey||!['ArrowUp','ArrowDown'].includes(e.key))return;
         e.preventDefault();(e.key==='ArrowUp'?v.up:v.down).click();
@@ -314,9 +318,9 @@
       v.up.disabled=!v.prev;v.down.disabled=!v.next;v.send.hidden=!queued;v.send.disabled=!!ctx.paused;
       v.send.title=ctx.paused?'Reanuda la cola para enviar':'Enviar ahora o al terminar la respuesta actual';
       const m=job.model||{},model=m.engine||m.effortLabel||'',effort=m.effort||'';
-      if(v.plan)v.plan.hidden=!queued&&!job.planBlocked;
+      if(v.plan)v.plan.hidden=!!job.run||!queued&&!job.planBlocked;
       const date=job.notBefore>Date.now()?new Date(job.notBefore).toLocaleString('es-ES',{dateStyle:'short',timeStyle:'short'}):'';
-      const detail=[date&&'Desde '+date,job.link?'Vinculado':'',model,effort&&!model.toLowerCase().includes(effort.toLowerCase())?effort:'',age(job.createdAt)].filter(Boolean).join(' · ');
+      const detail=[job.run&&('Turno '+job.run.index+'/'+job.run.count),job.after&&'Espera otra cola',date&&'Desde '+date,job.link?'Vinculado':'',model,effort&&!model.toLowerCase().includes(effort.toLowerCase())?effort:'',age(job.createdAt)].filter(Boolean).join(' · ');
       text(v.meta,detail);v.meta.hidden=!detail;
       if(job.createdAt)v.meta.title=new Date(job.createdAt).toLocaleString('es-ES');
       const p=phase(job,ctx.paused);v.node.dataset.attention=String(p.attention);
@@ -349,6 +353,10 @@
           };
         }
         chip.title=f.name;chip.append(icon(String(f.type).startsWith('image/')?'image':'file'),el('span',f.name,'cq-file-name'),el('span',globalThis.CQClient.prettySize(f.size),'cq-file-size'));v.files.append(chip);}}
+      Array.from(v.files.querySelectorAll('.cq-file-size')).forEach((el,i)=>{
+        const percent=job.attempt?.stage==='uploading'?job.attempt.progress?.[i]:null;
+        text(el,Number.isFinite(percent)?percent+' %':globalThis.CQClient.prettySize(job.files[i].size));
+      });
       v.files.hidden=!job.files?.length;v.edit.hidden=!['queued','held','error'].includes(job.status);v.retry.hidden=!['held','error'].includes(job.status);v.delivered.hidden=job.status!=='uncertain'||v.missing||String(job.conversationId||'').startsWith('draft:');
       v.review.hidden=v.retry.hidden&&v.delivered.hidden;
       if(drafts.has(job.id)){beginEdit(v,false);if(v.save){v.save.disabled=v.saving||v.missing||!['queued','held','error'].includes(job.status);if(v.missing)text(v.hint,'Ya no está en cola. Tu edición se conserva para copiarla.');}}

@@ -36,7 +36,7 @@
   function render(){
     if(!state)return;
     $('new-plan').disabled=false;
-    for(const k of ['notifications','unattended'])$(k).checked=!!state.settings[k];
+    for(const k of ['notifications','unattended','monitor','recovery','archive','compact','floating','badges','duplicates'])$(k).checked=!!state.settings[k];
     const count=state.jobs.length,totalGroups=new Set(state.jobs.map(j=>j.conversationId)).size;
     const shortcut=state.settings.shortcut||'Tab';
     if(document.activeElement!==$('shortcut'))$('shortcut').value=shortcut;
@@ -78,7 +78,7 @@
       const waiting=Object.values(state.conversations).filter(c=>c.waiting).length;
       V.text(emptyText,filtered?'Prueba otra búsqueda o cambia el filtro. Tus mensajes siguen en la cola.':waiting?`${waiting} respuesta${waiting===1?' sigue':'s siguen'} en curso o pendiente de comprobar. No quedan mensajes en cola.`:'Escribe en ChatGPT y pulsa Tab para guardar tu siguiente mensaje.');reset.hidden=!filtered;nodes.push(empty);
     }
-    V.sync($('queues'),nodes);renderBackups();
+    V.sync($('queues'),nodes);CQActions(state,refresh,report);renderBackups();
     if(state.reason&&$('notice-wrap').hidden)notice(state.reason);
   }
   function renderBackups(){
@@ -134,10 +134,14 @@
     const result=await rpc('COMPATIBILITY');
     V.text($('compat-result'),result.length?result.map((r,i)=>(i+1)+'. '+r).join('\n'):'Abre ChatGPT para comprobar el editor.');
   });
-  for(const key of ['notifications','unattended'])$(key).onchange=async()=>{
+  for(const key of ['notifications','unattended','monitor','recovery','archive','compact','floating','badges','duplicates'])$(key).onchange=async()=>{
     const checked=$(key).checked;
     try{
       if(key==='notifications'&&checked&&!await chrome.permissions.request({permissions:['notifications']}))throw Error('Permiso de notificaciones no concedido.');
+      if(key==='archive'&&!checked){
+        if(!confirm('¿Eliminar las copias recuperables de enviados y retirados?')){$(key).checked=true;return;}
+        $('archive-list').replaceChildren();
+      }
       await rpc('SETTINGS',{[key]:checked});await load();
     }catch(e){report(e);$(key).checked=!checked;}
   };

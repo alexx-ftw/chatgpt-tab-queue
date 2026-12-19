@@ -2,7 +2,7 @@
  'use strict';
  const $=id=>document.getElementById(id),{rpc,storeFile}=CQClient;
  const dialog=$('planner'),form=$('plan-form'),dest=$('destination'),body=$('plan-text');
- let source=null,token=null,files=[],templates=[],pending=false,requestId;
+ let latest,source=null,token=null,files=[],templates=[],pending=false,requestId;
  const error=e=>$('plan-error').textContent=e?.message||String(e||'');
  function renderFiles(){
   $('plan-files').replaceChildren(...files.map(f=>{
@@ -50,11 +50,24 @@
  dialog.oncancel=e=>{e.preventDefault();cancel();};$('plan-close').onclick=cancel;
  async function open(state,job=null){
   if(dialog.open||pending)return;
-  form.reset();error('');source=job;token=null;requestId=crypto.randomUUID();
+  form.reset();latest=state;error('');source=job;token=null;requestId=crypto.randomUUID();
   lock(true);dialog.showModal();
   try{
    templates=(await chrome.storage.local.get('queueTemplates')).queueTemplates||[];templateList();
+   $('file-progress').textContent='';
+   $('sequence').open=!!job?.after;
+   for(const k of ['turn-label','stop-label','sequence-help','extra'])$(k).hidden=!!job;
+   $('extra').replaceChildren();
+   $('after').replaceChildren(new Option('Sin dependencia',''));
    const chats=Object.values(state.conversations).filter(c=>!c.isNew&&c.url);
+   for(const c of chats){
+    const name=(c.title||'Chat')+' · '+c.id.slice(-8);
+    if(c.id===job?.after||c.waiting||state.jobs.some(x=>x.conversationId===c.id))$('after').add(new Option(name,c.id));
+    if(!job&&c.kind!=='dot'){
+     const l=document.createElement('label'),b=document.createElement('input');b.type='checkbox';b.value=c.id;l.className='setting';l.append(b,'También en '+name);$('extra').append(l);
+    }
+   }
+   $('after').value=job?.after||'';
    dest.replaceChildren(...chats.map(c=>new Option((c.title||'Chat')+' · '+c.id.slice(-8),c.id)),new Option('Pegar enlace de ChatGPT…',''));
    if(job&& !chats.some(c=>c.id===job.conversationId))throw Error('Espera a que el chat tenga un destino confirmado.');
    if(job)dest.value=job.conversationId;else dest.value='';
@@ -79,11 +92,25 @@
   const url=dest.value?dest.selectedOptions[0].dataset.url:$('plan-url').value.trim();
   if(!url)return error('Selecciona el chat o pega su enlace.');
   if(source&&dest.value!==source.conversationId&&!confirm('¿Enviar el contenido y sus adjuntos al destino seleccionado?'))return;
+  const extra=Array.from($('extra').querySelectorAll('input:checked'),b=>b.value);
+  const count=source?1:Number($('turns').value);
+  if((count>1||extra.length)&&!confirm('¿Programar hasta '+count+' turno(s) en '+(1+extra.length)+' destino(s), incluidos los archivos del primer mensaje?'))return;
+  let text=body.value;
+  if(!source){
+   const current=latest;
+   if(current?.settings.duplicates&&current.jobs.some(j=>(extra.includes(j.conversationId)||current.conversations[j.conversationId]?.url===url)&&j.text===text&&j.files.length===$('plan-upload').files.length)&&!confirm('Este mensaje ya está pendiente. ¿Repetirlo?'))return;
+  }
+  if(text.includes('{{seleccion}}')){
+   const selected=prompt('Texto seleccionado para insertar',body.value.substring(body.selectionStart,body.selectionEnd));
+   if(!selected)return;text=text.replaceAll('{{seleccion}}',()=>selected);
+  }
+  const date=new Date();
+  text=text.replaceAll('{{fecha}}',date.toLocaleDateString('es-ES')).replaceAll('{{hora}}',date.toLocaleTimeString('es-ES'));
   const uploads=[];lock(true);error('');
   try{
-   for(const file of $('plan-upload').files)uploads.push((await storeFile(file)).id);
+   for(const file of $('plan-upload').files)uploads.push((await storeFile(file,(n,total)=>$('file-progress').textContent=file.name+' · '+Math.round(n/total*100)+' % guardado')).id);
    await rpc('PLAN_JOB',{id:source?.id,token,requestId,url,destination:dest.value,mode:copy?'copy':source?'update':'create',
-    text:body.value,keep:files.map(f=>f.id),uploads,engine:$('plan-model').value,effort:$('plan-effort').value,
+    extra,count,stop:$('stop-phrase').value,after:$('after').value,text,keep:files.map(f=>f.id),uploads,engine:$('plan-model').value,effort:$('plan-effort').value,
     condition:$('plan-condition').value,negative:$('plan-match').value==='no',at:$('plan-date').value?new Date($('plan-date').value).getTime():0});
    await finish(true);
   }catch(e){

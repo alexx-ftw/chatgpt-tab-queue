@@ -33,3 +33,19 @@ test('alternate composer selectors require a unique send control',()=>{
  assert.equal(x.page().ready,true);
  assert.equal(x.page().sendEnabled,false);assert.match(x.page().blocked,/varios botones/);
 });
+test('native continuation is scoped to the most recent turn and rejects ambiguity',()=>{
+ const button='<button>Continue generating</button>';
+ const content=prompt('one','hello')+final('answer');
+ assert.equal(page(turn(content+button)).page().recovery,'continue');
+ assert.equal(page(turn(content+button+button)).page().recovery,null);
+ assert.equal(page(turn(content+'<pre>'+button+'</pre>')).page().recovery,null);
+ assert.equal(page(turn(content+button+'<div role="alert">Usage limit reached</div>')).page().recovery,null);
+ assert.equal(page(turn(content+button)).page({cmd:'recoverTurn',beforeUser:'wrong',action:'continue',conversationId:A}),false);
+});
+test('retry requires a generation error and rejects unrelated buttons',()=>{
+ const retry='<button>Retry</button>',error='<div role="alert">Error generating a response</div>';
+ const body=prompt('one','hello')+final('end');
+ assert.equal(page(turn(body+retry)).page().recovery,null);
+ assert.equal(page(turn(body+error+retry)).page().recovery,'retry');
+ assert.equal(page(turn(body+'<div role="alert">Payment failed</div>'+retry)).page().recovery,null);
+});

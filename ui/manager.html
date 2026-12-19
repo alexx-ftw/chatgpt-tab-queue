@@ -2,7 +2,7 @@
 <html lang="es">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ChatGPT Queue · Todas las colas</title><link rel="stylesheet" href="manager.css"></head>
 <body>
-<header class="app-header"><div class="brand"><img src="../icons/32.png" width="24" height="24" alt=""><span>ChatGPT Queue</span><span class="version" id="version">v1.0.0</span></div><button id="tools-toggle" class="quiet" aria-label="Ajustes y herramientas" aria-expanded="false" aria-controls="tools">Ajustes y herramientas</button></header>
+<header class="app-header"><div class="brand"><img src="../icons/32.png" width="24" height="24" alt=""><span>ChatGPT Queue</span><span class="version" id="version">v1.1.0</span></div><button id="tools-toggle" class="quiet" aria-label="Ajustes y herramientas" aria-expanded="false" aria-controls="tools">Ajustes y herramientas</button></header>
 <main>
 <section class="toolbar"><div><h1>Todas las colas</h1><p id="summary" role="status" aria-live="polite">Cargando mensajes…</p></div><div class="controls global-controls"><button id="new-plan" disabled>+ Nuevo mensaje</button><button id="activity-toggle" aria-expanded="false" aria-controls="activity">Historial</button><button id="pause">Pausar todo</button><button id="clear" class="quiet danger">Vaciar toda la cola</button></div></section>
 <section class="tools" id="activity" hidden><div class="tool-heading"><h2>Actividad reciente</h2><button class="quiet" id="activity-close">Cerrar</button></div>
@@ -12,7 +12,10 @@
 <div class="tool-row"><div><h3>Actualizaciones</h3><p id="update-status" role="status">El navegador gestiona las actualizaciones.</p></div><button id="check-update">Buscar actualización</button></div>
 <div class="tool-row"><div><h3>Datos y diagnóstico</h3><p>Los pendientes y adjuntos se guardan en este navegador.</p></div><div class="controls"><button id="diagnostics">Copiar diagnóstico</button><a class="button-link" href="transfer.html">Exportar / importar cola</a></div></div>
 <div class="tool-row"><label class="setting"><input id="preserve" type="checkbox" checked><span>Conservar modelo y esfuerzo<small>Se respeta tu cuadro visible. La configuración guardada se reproduce en los contextos internos.</small></span></label></div>
-<div class="tool-row"><label for="shortcut">Atajo para encolar</label><select id="shortcut"><option>Tab</option><option>Alt+Enter</option><option>Ctrl+Shift+Enter</option></select></div>
+<div class="tool-row"><label for="parallel">Conversaciones simultáneas</label><select id="parallel"><option value="0">Sin límite</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select></div>
+<div class="workflow-settings"><label class="setting"><input type="checkbox" id="recovery"><span>Continuar o reintentar una vez un turno interrumpido de la cola</span></label><label class="setting"><input type="checkbox" id="monitor"><span>Comprobar el editor cada 5 min. Activa los avisos para recibir alertas.</span></label><label class="setting"><input type="checkbox" id="archive"><span>Guardar enviados y retirados con adjuntos durante 24 h en este navegador</span></label><label class="setting"><input type="checkbox" id="duplicates"><span>Preguntar antes de repetir un pendiente</span></label><label class="setting"><input type="checkbox" id="badges"><span>Contador en la barra lateral</span></label><label class="setting"><input type="checkbox" id="compact"><span>Lista compacta</span></label><label class="setting"><input type="checkbox" id="floating"><span>Panel flotante · arrastra la cabecera y ajusta la esquina</span></label></div>
+<button id="recent">Recuperar mensajes</button><div id="archive-list"></div>
+<div class="tool-row"><label for="shortcut">Atajo para encolar</label><select id="shortcut"><option>Tab</option><option>Alt+Enter</option><option>Ctrl+Enter</option><option>Alt+Q</option><option>Ctrl+Shift+Q</option><option>Ctrl+Shift+Enter</option></select></div>
 <div class="tool-row"><label class="setting"><input type="checkbox" id="unattended"><span>Modo desatendido<small>Usar otro contexto de ChatGPT disponible si se suspende la pestaña del chat. Mantén el navegador y al menos una página de ChatGPT abiertos.</small></span></label></div>
 <div class="tool-row"><label class="setting"><input type="checkbox" id="notifications"><span>Notificar al terminar o necesitar revisión<small>Las notificaciones no incluyen texto del chat.</small></span></label></div>
 <div class="tool-row"><p id="compat-result" role="status">Comprueba los editores abiertos sin enviar mensajes.</p><button id="compat">Comprobar compatibilidad</button></div>
@@ -33,7 +36,8 @@
 <input aria-label="Enlace del chat" id="plan-url" type="url" placeholder="https://chatgpt.com/c/…" hidden>
 <div class="plan-row"><select id="template" aria-label="Usar plantilla"><option value="">Usar plantilla…</option></select><button id="save-template" type="button">Guardar plantilla</button><button id="delete-template" type="button" hidden>Eliminar</button></div>
 <label>Mensaje<textarea class="editor" id="plan-text" rows="5" maxlength="2000000" placeholder="Escribe el mensaje"></textarea></label>
-<div id="plan-files"></div>
+<div id="plan-files"></div><output id="file-progress"></output>
+<small>Variables de plantilla · {{fecha}} · {{hora}} · {{contador}} · {{seleccion}} · {{respuesta}}</small>
 <div class="plan-grid">
 <label>Adjuntar archivos<input id="plan-upload" type="file" multiple></label>
 <label>Enviar a partir de<input type="datetime-local" id="plan-date"></label>
@@ -41,6 +45,12 @@
 <label>Razonamiento<select id="plan-effort"><option value="">Actual del chat</option></select></label>
 </div>
 <small>Usa el nombre exacto del selector. En chats visibles, selecciona también ese modelo en ChatGPT. La fecha usa tu hora local y respeta el orden de la cola.</small>
+<details id="sequence"><summary>Automatización y otros destinos</summary>
+<div class="plan-grid"><label>Esperar a que termine<select id="after"></select></label>
+<label id="turn-label">Turnos totales (1–10)<input type="number" id="turns" min="1" max="10" value="1" required></label></div>
+<label id="stop-label">Parar si aparece esta frase<input id="stop-phrase" maxlength="200" placeholder="Objetivo completado"></label>
+<small id="sequence-help">Después del primer turno se encola «Continúa». Las reglas locales detectan frases, preguntas y repeticiones. No verifican que la tarea se haya completado.</small>
+<div id="extra"></div></details>
 <details id="plan-rules"><summary>Condiciones y respuesta anterior</summary>
 <div class="plan-grid"><label>Enviar si la respuesta<select id="plan-match"><option value="yes">Contiene</option><option value="no">No contiene</option></select></label><label>Texto a comprobar<input maxlength="500" id="plan-condition" placeholder="Sin condición"></label></div>
 <button type="button" id="insert-reply">Insertar {{respuesta}}</button>
@@ -50,5 +60,5 @@
 <div class="plan-actions"><button type="button" id="plan-copy">Duplicar</button><button id="plan-submit" type="submit">Encolar</button></div>
 </form>
 </dialog>
-<script src="../core/client.js"></script><script src="view.js"></script><script src="planner.js"></script><script src="manager.js"></script>
+<script src="../core/client.js"></script><script src="view.js"></script><script src="planner.js"></script><script src="actions.js"></script><script src="manager.js"></script>
 </body></html>

@@ -310,7 +310,10 @@ globalThis.CQPage = function CQPage(args) {
       }
       if(node)covered.push(node);
       const bits=[label(b),...(node?[...node.querySelectorAll('[title],[alt],[data-file-name]')].flatMap(e=>[e.getAttribute('title'),e.getAttribute('alt'),e.getAttribute('data-file-name')]):[]),node?.innerText||node?.textContent||''].filter(Boolean);
-      return {kind:'file',label:words(bits.join(' ')),image:!!node?.querySelector('img'),name:node?.querySelector('[data-file-name]')?.getAttribute('data-file-name')||null};
+      const bar=node?.querySelector('[role="progressbar"][aria-valuenow]');
+      const max=Number(bar?.getAttribute('aria-valuemax')||100),current=Number(bar?.getAttribute('aria-valuenow'));
+      const percent=bar&&visible(bar)&&max>0&&current>=0&&current<=max?Math.round(current*100/max):null;
+      return {kind:'file',...(percent!==null?{percent}:{}),label:words(bits.join(' ')),image:!!node?.querySelector('img'),name:node?.querySelector('[data-file-name]')?.getAttribute('data-file-name')||null};
     });
     // React can leave an empty layout wrapper after the final card disappears.
     // Unknown content/media/loading still counts; an empty wrapper is not a file.
@@ -488,7 +491,13 @@ globalThis.CQPage = function CQPage(args) {
     .filter(visible).map(e=>({label:words(label(e)||e.textContent)}))
     .filter(x=>x.label&&!/^(dictate|dictar|microphone|micrófono|select chatgpt model)$/i.test(x.label)):[];
   const model={engine:modelButton?words(modelButton.textContent):null,effort:reasoning?.getAttribute('data-selected-reasoning-effort')||null,effortLabel:reasoning?words(reasoning.querySelector('[class*="ModelPickerTriggerLabel"]')?.textContent||reasoning.textContent):null};
-  const snapshot={editorMethod:pmView()?'transaction':editor?.tagName==='TEXTAREA'?'textarea':editor?'native-edit':'unavailable',route,pathId,localId,surfaceKind:dotForm?(replyPanel?'dot-replies':'dot-main'):'chatgpt',activitySource,completionSource,title:document.title.replace(/\s*[-|·]\s*ChatGPT\s*$/i,''),state,sendEnabled:!!send&&enabled(send),text:textOf(editor),attachments:{count:at.count,items:at.items,unsupported:at.unsupported,loading:at.loading,selections:at.selections.map(s=>s.text),selectionError:at.selectionError,annotationCount:at.annotationCount,annotationError:at.annotationError,annotationCaptureAvailable:!!pathId&&!!at.annotationGroup&&!at.otherUnsupported},blocked,lastUser,finalId,model,options,ready:!!editor&&(!dotKey||!!dotIdentity),oldUserscript:!!document.getElementById('eros-tab-queue')};
+  const quota=/usage limit|rate limit|reached.{0,30}limit|límite de (uso|mensajes)|agotado.{0,20}cuota/i.test(blocked);
+  const controls=turn&&!dotForm&&users.length&&turn.contains(users.at(-1))&&state!=='busy'&&!quota&&(!blocked||error&&blocked.startsWith('Aviso')&&!modalBlocked()&&navigator.onLine!==false)
+    ?[...turn.querySelectorAll('button')].filter(b=>visible(b)&&enabled(b)&&!b.closest('pre,code,.markdown,[data-chatgpt-assistant-response],[data-message-author-role="assistant"],[data-message-author-role="user"],[data-user-message-bubble]')&&
+       /^(continue generating|continuar generando|continuar generación|retry|try again|reintentar|inténtalo de nuevo)$/i.test(words(b.getAttribute('aria-label')||b.textContent))):[];
+  const control=controls.length===1?controls[0]:null;
+  const recovery=control?(/^continu/i.test(words(control.getAttribute('aria-label')||control.textContent))?'continue':error&&/generat(?:ing|e).*response|response.*(?:failed|error)|network error|error de red|generar.*respuesta|error al generar/i.test(blocked)?'retry':null):null;
+  const snapshot={recovery,quota,editorMethod:pmView()?'transaction':editor?.tagName==='TEXTAREA'?'textarea':editor?'native-edit':'unavailable',route,pathId,localId,surfaceKind:dotForm?(replyPanel?'dot-replies':'dot-main'):'chatgpt',activitySource,completionSource,title:document.title.replace(/\s*[-|·]\s*ChatGPT\s*$/i,''),state,sendEnabled:!!send&&enabled(send),text:textOf(editor),attachments:{count:at.count,items:at.items,unsupported:at.unsupported,loading:at.loading,selections:at.selections.map(s=>s.text),selectionError:at.selectionError,annotationCount:at.annotationCount,annotationError:at.annotationError,annotationCaptureAvailable:!!pathId&&!!at.annotationGroup&&!at.otherUnsupported},blocked,lastUser,finalId,model,options,ready:!!editor&&(!dotKey||!!dotIdentity),oldUserscript:!!document.getElementById('eros-tab-queue')};
   // Historical lookup is limited to the first user message after the saved
   // pre-send baseline. Never scan arbitrary old identical messages for a match.
   if(Object.hasOwn(args,'receiptAfter')){
@@ -881,6 +890,11 @@ globalThis.CQPage = function CQPage(args) {
     case 'guardStart':return startGuard();
     case 'guardCheck':{const g=globalThis[GUARD];if(args.conversationId&&pathId!==args.conversationId)return {ok:true};return g?.token===args.token&&Date.now()<g.expires?{ok:!g.conflict,reason:g.conflict}:{ok:false,reason:'La protección del borrador se perdió o caducó. Reintenta el mensaje.'};}
     case 'guardEnd':{const g=globalThis[GUARD];if(g?.token===args.token){stopGuard(g);delete globalThis[GUARD];return {ok:!g.conflict,reason:g.conflict};}return {ok:true};}
+    case 'recoverTurn':{
+      ensureRoute();
+      if(!recovery||!users.at(-1)||turn.querySelector('[data-testid="tool-approval"],[role="dialog"]')||recovery!==args.action||!lastUser?.id||args.beforeUser!==lastUser.id||at.count||at.unsupported||clean(snapshot.text))return false;
+      control.click();return true;
+    }
     case 'readReply':{
       ensureRoute();
       if(dotForm||state!=='idle'||blocked||!finalId||finalId!==args.finalId||!lastUser?.id||lastUser.id!==args.beforeUser)return null;
