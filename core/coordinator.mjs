@@ -103,6 +103,8 @@ export function createCoordinator({store,io}) {
       if(!j||!c||j.status!=='queued'||hasEdits(c))throw Error('Termina la edición o espera al envío en curso.');
       const lane=s.jobs.filter(x=>x.conversationId===cid),from=lane.indexOf(j);
       const dest=priority?0:lane.findIndex(x=>x.id===to);
+      if(j.flow?.network&&lane.slice(Math.min(from,dest),Math.max(from,dest)+1).some(x=>x!==j&&x.flow?.id===j.flow.id))
+        throw Error('Mantén el orden de los nodos de este flujo.');
       if(dest<0||lane.slice(Math.min(from,dest),Math.max(from,dest)+1).some(x=>x.status!=='queued'))
         throw Error('Solo puedes mover pendientes del mismo chat sin cruzar un envío o revisión.');
       if(priority&&(s.paused||c.paused))throw Error('Reanuda la cola antes de enviar o cambia el orden con las flechas.');
@@ -131,6 +133,8 @@ export function createCoordinator({store,io}) {
       const j=entry.job,cid=s.aliases[j.conversationId]||j.conversationId;
       if(!s.conversations[cid])throw Error('El destino ha cambiado.');
       j.conversationId=cid;
+      if(j.flow?.network&&s.jobs.some(x=>x.flow?.id===j.flow.id&&x.conversationId===cid&&
+        ((x.flow.step<j.flow.step)!==(s.jobs.indexOf(x)<entry.index))))throw Error('El orden del flujo cambió. Revisa los nodos antes de restaurar.');
       const active=s.jobs.findLastIndex(x=>x.conversationId===cid&&x.status!=='queued');
       s.jobs.splice(Math.max(active+1,entry.index),0,j);
       s.removals.splice(s.removals.indexOf(entry),1);
@@ -407,7 +411,12 @@ export function createCoordinator({store,io}) {
     let jobs=s.jobs.filter(j=>j.conversationId===cid),h=s.helpers[cid];
     let j=jobs.find(x=>x.id===h?.jobId)||jobs.find(x=>['preparing','submitting','uncertain'].includes(x.status));
     if(!j&&!c.waiting&&jobs[0]?.status==='queued'&&gate(jobs[0],c,now())){
-      await note(cid,gate(jobs[0],c,now()));return;
+      const f=jobs[0].flow;
+      const missing=f?.network&&f.pending.find(n=>{
+       const parent=x=>x?.flow?.id===f.id&&x.flow.step===n;
+       return !s.jobs.some(parent)&&!Object.values(s.conversations).some(k=>parent(k.waiting));
+      });
+      await note(cid,missing?'Falta el nodo '+missing+'. Deshaz la retirada o cancela el flujo.':gate(jobs[0],c,now()));return;
     }
     if(!j&&!c.waiting&&jobs[0]?.expiresAt<=now()){
       await note(cid,'Mensaje caducado. Renueva el plazo o retíralo en Todas las colas.');return;

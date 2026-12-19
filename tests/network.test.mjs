@@ -29,5 +29,11 @@ test('upgrading a 1.6 queue preserves manual pause and prevents duplicate uncert
  const s=JSON.parse(readFileSync(new URL('./fixtures/queue-1.6.0.json',import.meta.url)));
  const before=structuredClone(s.jobs[1].flow);
  recoverAfterUpdate(s);assert.equal(s.paused,true);assert.equal(s.jobs.length,2);
- assert.notEqual(s.jobs[0].status,'queued');assert.equal(s.jobs[1].text,'follow up');assert.deepEqual(s.jobs[1].flow,before);
+ assert.equal(s.jobs[0].status,'uncertain');assert.equal(s.jobs[1].text,'follow up');assert.deepEqual(s.jobs[1].flow,before);
+});
+test('blocked branch does not prevent sibling resolution or snapshot revision change',()=>{
+ const {s,w}=fixture();s.jobs[0].status='held';
+ completeNode(s,w,snap,{id:'f',text:'approved'});
+ assert.match(blocked(s.jobs[0]),/revisión/);assert.equal(s.jobs[1].text,'approved');
+ assert.equal(s.jobs[1].editRevision,1);assert.equal(blocked(s.jobs[1]),'');
 });

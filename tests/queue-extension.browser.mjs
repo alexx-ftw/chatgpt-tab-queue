@@ -255,7 +255,7 @@ try {
   let duplicate=false;try{await rpc('RECOVER_ONE',args);}catch{duplicate=true;}
   const current=await db.getState(),r=current.jobs.find(x=>x.id===id);
   const bytes=await db.readPart(r.files[0].id,0);
-  return [r.status,r.text===job.text,!!bytes,r.files[0].id!==job.files[0].id,duplicate,current.paused];
+  return [r.status,r.text===job.text,bytes.byteLength===job.files[0].size&&r.files[0].signature===job.files[0].signature,r.files[0].id!==job.files[0].id,duplicate,current.paused];
  });
  assert.deepEqual(recovery,['held',true,true,true,true,true]);
  await page.goto(new URL('/ui/network.html',worker.url()).href);
