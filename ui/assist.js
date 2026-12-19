@@ -3,11 +3,12 @@
  let state,refresh,report;
  const run=fn=>async()=>{try{await fn();}catch(e){report(e);await refresh();}};
  const dialog=$('local-dialog'),entries=$('local-entries');
+ const tr=t=>globalThis.CQTranslate?.(t)||t;
  const make=(tag,label)=>{const n=document.createElement(tag);n.textContent=label;return n;};
  async function list(){
   const drafts=await rpc('DRAFT_LIST');
   entries.replaceChildren(...drafts.map(d=>{
-   const card=make('section',''),open=make('button','Revisar texto'),remove=make('button','Eliminar');
+   const card=make('section',''),open=make('button',tr('Revisar texto')),remove=make('button',tr('Eliminar'));
    card.append(make('strong',d.title),make('small',new Date(d.at).toLocaleString()),make('pre',d.text),open,remove);
    open.onclick=run(async()=>{
     dialog.close();await CQPlanner.open(state);
@@ -16,7 +17,7 @@
    remove.onclick=run(async()=>{await rpc('DRAFT_LIST',{remove:d.key,at:d.at});await list();});
    return card;
   }));
-  if(!drafts.length)entries.textContent='No hay borradores guardados.';
+  if(!drafts.length)entries.textContent=tr('No hay borradores guardados.');
  }
  dialog.onclose=()=>entries.replaceChildren();
  $('local-list').onclick=run(async()=>{await list();dialog.showModal();});

@@ -451,8 +451,8 @@ test('a visible quota warning blocks dispatch and clearing it permits a single s
  p.quota=false;await steps(f);assert.equal(f.calls.filter(x=>x[2]==='localSend').length,1);
 });
 test('pause during grace retains the message, then resumes with a fresh countdown',async()=>{
- const f=fixture();f.s.settings.delay=10;f.add(A,'go');
- await steps(f,4);assert.ok(f.s.jobs[0].grace);await f.c.pause(A);await steps(f,8);
+ const f=fixture(),wakeups=[];f.io.wakeAt=(id,deadline)=>wakeups.push([id,deadline]);f.s.settings.delay=10;f.add(A,'go');
+ await steps(f,4);assert.ok(f.s.jobs[0].grace);assert.deepEqual(wakeups[0],[A,f.s.jobs[0].grace.until]);await f.c.pause(A);await steps(f,8);
  assert.equal(f.s.jobs[0].status,'queued');assert.equal(f.s.jobs[0].grace,undefined);
  await f.c.resume(A);await steps(f,3);assert.equal(f.s.jobs[0].status,'queued');
  await steps(f);assert.equal(f.calls.filter(x=>x[2]==='localSend').length,1);

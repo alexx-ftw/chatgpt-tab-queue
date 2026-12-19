@@ -560,7 +560,7 @@ export function createCoordinator({store,io}) {
           const latest=await io.page(tab.id,{cmd:'inspect',conversationId:cid});
           if(!latest?.ready||mismatch(c,w,latest)||latest.pathId!==cid||latest.state!=='idle'||latest.blocked||latest.finalId!==snap.finalId||latest.lastUser?.id!==w.receiptId)return;
         }
-        const mark=reply?.text&&node&&s.settings.loopGuard?await flowMark(w.flow,reply.text):null;
+        const mark=reply?.text&&node?await flowMark(w.flow,reply.text):null;
         const {result:finished}=await change(state=>{
           const lane=state.conversations[cid],current=lane?.waiting;
           if(!current||current.receiptId!==w.receiptId)return false;
@@ -644,7 +644,9 @@ export function createCoordinator({store,io}) {
     if(!sameConfiguration(candidate,snap,s.settings)){await note(cid,'El modelo o las herramientas cambiaron desde que se encoló el mensaje. No se modificarán tus controles automáticamente.');return;}
     if(!await live(candidate.id,'queued'))return;
     const initialQuestions=s.settings.questions,turnKey=JSON.stringify([candidate.id,candidate.editRevision||0,snap.lastUser?.id,snap.finalId]);
-    if(candidate.grace?.key===turnKey&&candidate.grace.seconds===s.settings.delay&&candidate.grace.until>now())return;
+    if(candidate.grace?.key===turnKey&&candidate.grace.seconds===s.settings.delay&&candidate.grace.until>now()){
+      io.wakeAt?.(cid,candidate.grace.until);return;
+    }
     if(s.settings.questions&&c.kind!=='dot'&&snap.lastUser?.id&&c.approvedTurn!==turnKey){
       const answer=snap.finalId&&await io.page(tab.id,{cmd:'readReply',account:candidate.account||c.account||snap.account,conversationId:cid,beforeUser:snap.lastUser.id,finalId:snap.finalId});
       if(!answer?.text||answer.id!==snap.finalId||asks(answer.text)&&(!s.settings.decisionsOnly||isDecision(answer.text))){
@@ -670,12 +672,12 @@ export function createCoordinator({store,io}) {
     }
     if(candidate.boundReply&&(candidate.boundReply.user!==snap.lastUser?.id||candidate.boundReply.final!==snap.finalId))issue='La respuesta vinculada ha cambiado. Revisa el mensaje.';
 
-    await change(s=>{
+    const transition=await change(s=>{
       const x=find(s,candidate.id);if(!x||x.status!=='queued'||s.paused||s.conversations[cid]?.paused||io.captureActive?.(cid))return;
       if(x.conversationId!==cid||s.jobs.find(k=>k.conversationId===cid)!==x||x.editRevision!==candidate.editRevision||x.notBefore>now())return;
       if(!available(s,cid)||!readyAfter(s,x)||x.expiresAt<=now()||s.settings.questions!==initialQuestions)return;
       if(!stop&&!issue&&waitGrace(x,s.settings,turnKey,now())){
-        s.conversations[cid].reason='Envío pendiente de confirmación automática.';return;
+        s.conversations[cid].reason='Envío pendiente de confirmación automática.';return x.grace.until;
       }
       delete s.conversations[cid].approvedTurn;
       s.conversations[cid].reason='';
@@ -698,6 +700,7 @@ export function createCoordinator({store,io}) {
       if(snap.account){s.conversations[cid].account??=snap.account;x.account??=snap.account;}
       markPreparing(s,x.id,tab.id,snap,now()).attempt.stage='model';if(s.helpers[cid])s.helpers[cid].jobId=x.id;
     });
+    if(transition.result)io.wakeAt?.(cid,transition.result);
   }
   async function tick(){
     if(maintenance)return;

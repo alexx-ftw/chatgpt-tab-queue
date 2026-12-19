@@ -66,6 +66,7 @@ async function periodic(){
 }
 async function publicState(tabId){
  const s=await store.getState(),helpers=s.helpers||{};
+ s.settings.localDrafts=(await chrome.storage.local.get('draftsEnabled')).draftsEnabled===true;
  for(const c of Object.values(s.conversations)){delete c.account;if(c.waiting)delete c.waiting.account;}
  const undo=validUndo(s,Date.now())?{label:s.undoChange.label,token:s.undoChange.token,expires:s.undoChange.expires}:null;
  delete s.undoChange;s.undo=undo;
@@ -126,15 +127,28 @@ async function changed(){
  for(const t of await listTabs())chrome.tabs.sendMessage(t.id,{channel:CHANNEL,type:'STATE_CHANGED'}).catch(()=>{});
  chrome.runtime.sendMessage({channel:CHANNEL,type:'STATE_CHANGED'}).catch(()=>{});
 }
-const io={...surfaces,now:()=>Date.now(),changed,canStart:()=>!updates.pending,
+const wakeups=new Map();
+function wakeAt(id,deadline){
+ const prev=wakeups.get(id);
+ if(prev?.deadline===deadline)return;
+ if(prev)clearTimeout(prev.timer);
+ const timer=setTimeout(()=>{wakeups.delete(id);schedule();},Math.max(0,deadline-Date.now()));
+ wakeups.set(id,{deadline,timer});
+}
+const io={...surfaces,wakeAt,now:()=>Date.now(),changed,canStart:()=>!updates.pending,
  captureActive:cid=>[...captures.values()].some(t=>t.expires>Date.now()&&t.conversationId===cid),
  busyHint:id=>[...reports.values()].some(r=>r.at>Date.now()-9000&&((r.pathId===id&&r.state==='busy')||r.sidebar?.some(x=>x.id===id&&x.working)))
 };
 const coordinator=createCoordinator({store,io});
 let saves=Promise.resolve();
-function drafts(fn){
+function drafts(fn,enabled){
  const task=saves.then(async()=>{
-  const {localDrafts=[]}=await chrome.storage.local.get('localDrafts');
+  const {localDrafts=[],draftsEnabled=false}=await chrome.storage.local.get(['localDrafts','draftsEnabled']);
+  if(typeof enabled==='boolean'){
+   await chrome.storage.local.set({draftsEnabled:enabled,localDrafts:enabled&&draftsEnabled?draftList(localDrafts,Date.now()):[]});
+   return [];
+  }
+  if(!draftsEnabled)return [];
   const list=draftList(localDrafts,Date.now());
   const next=await fn(list);
   if(next!==list||list.length!==localDrafts.length)await chrome.storage.local.set({localDrafts:next});
@@ -147,7 +161,9 @@ async function checkChannel(){
  if(!await chrome.permissions.contains({origins:manifest.optional_host_permissions}))return;
  let status={at:Date.now()};
  try{
-  const response=await fetch(manifest.update_url,{credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(12000)});
+  const feed='https://github.com/alexx-ftw/chatgpt-tab-queue/releases/latest/download/updates.xml';
+  if(manifest.update_url&&manifest.update_url!==feed)throw Error('Canal no reconocido');
+  const response=await fetch(feed,{credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(12000)});
   if(!response.ok||!['github.com','release-assets.githubusercontent.com'].includes(new URL(response.url).hostname))throw Error();
   status.version=published(await response.text(),chrome.runtime.id);
   if(newer(status.version,manifest.version)){
@@ -188,9 +204,8 @@ async function handle(m,sender){
  switch(m.type){
   case 'LOCAL_DRAFT':{
    if(who.ui||typeof m.text!=='string'||m.text.length>100000||typeof m.key!=='string'||m.key.length>250)throw Error('Borrador no compatible.');
-   await drafts(async list=>{
-    if(!(await store.getState()).settings.localDrafts)return list;
-    const entry={key:who.owner+'-'+m.key,text:m.text,title:String(m.title||'Chat').slice(0,200),at:Date.now()};
+   await drafts(list=>{
+    const entry={key:who.tabId+'-'+m.key,text:m.text,title:String(m.title||'Chat').slice(0,200),at:Date.now()};
     return draftList(list,entry.at,entry);
    });return true;
   }
@@ -200,8 +215,7 @@ async function handle(m,sender){
   }
   case 'DRAFT_OPT':{
    if(!who.ui)throw Error('Abre el gestor.');
-   await coordinator.change(s=>{s.settings.localDrafts=m.enabled===true;});
-   if(!m.enabled)await drafts(()=>[]);return true;
+   await drafts(null,m.enabled===true);await changed();return true;
   }
   case 'CHANNEL_OPT':{
    if(!who.ui)throw Error('Abre el gestor.');
@@ -491,7 +505,7 @@ chrome.alarms.onAlarm.addListener(async a=>{
  if(a.name==='cq-channel'){
   const s=await store.getState();
   if(s.settings.channel)await checkChannel().catch(()=>{});
-  if(s.settings.localDrafts)await drafts(list=>list);
+  await drafts(list=>list);
  }
 });
 const misses=new Map();

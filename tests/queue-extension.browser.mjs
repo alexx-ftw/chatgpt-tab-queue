@@ -170,9 +170,10 @@ try {
  assert.ok(await blocked.locator('button').count()>0);
  assert.match(await blocked.locator('strong').innerText(),english?/Review/:/Revisar/);
  assert.equal(await page.locator('#board>div').first().locator('button').count(),0);
- const startExpiry=Date.now();
  const row=page.locator('.cq-job').filter({hasText:'Alpha'}).first();
+ await row.locator('.review-row select').evaluate(el=>el.addEventListener('change',()=>window.selectedAt=Date.now(),{capture:true,once:true}));
  await row.locator('.review-row select').selectOption('15');
+ const startExpiry=await page.evaluate(()=>window.selectedAt);
  await page.waitForFunction(async()=>(await CQClient.rpc('GET_STATE')).jobs.some(j=>j.text.includes('Alpha')&&j.expiresAt>Date.now()));
  const expiry=(await state()).jobs.find(j=>j.text.includes('Alpha')).expiresAt;
  assert.ok(expiry>=startExpiry+900000&&expiry<=Date.now()+900000);
@@ -197,10 +198,13 @@ try {
  await chat.waitForTimeout(500);
  await chat.locator('#prompt-textarea').fill('Solo un borrador de prueba');
  await page.waitForFunction(async()=>(await CQClient.rpc('DRAFT_LIST')).some(d=>d.text==='Solo un borrador de prueba'),null,{timeout:5000});
+ await chat.reload();await chat.waitForTimeout(500);
+ await chat.locator('#prompt-textarea').fill('Última edición');
  await chat.close();
+ await page.waitForFunction(async()=>{const drafts=await CQClient.rpc('DRAFT_LIST');return drafts.length===1&&drafts[0].text==='Última edición';},null,{timeout:5000});
  await page.reload();await page.locator('#tools-toggle').click();
  await page.locator('#local-list').click();
- assert.equal(await page.locator('#local-entries pre').first().textContent(),'Solo un borrador de prueba');
+ assert.equal(await page.locator('#local-entries pre').first().textContent(),'Última edición');
  await page.locator('#local-dialog form button').click();
  assert.equal(await page.locator('#delay').inputValue(),'10');
  await page.evaluate(()=>CQClient.rpc('DRAFT_OPT',{enabled:false}));

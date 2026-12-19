@@ -4,6 +4,10 @@
 Detectar bucles en flujos|Detect loops in flows
 Guardar borradores locales|Save local drafts
 Ver borradores locales|View local drafts
+Borradores locales|Local drafts
+Revisar texto|Review text
+Eliminar|Delete
+No hay borradores guardados.|No drafts saved.
 Comparar versiones con GitHub|Compare versions on GitHub
 Omitir sugerencias opcionales|Ignore optional suggestions
 Margen para pausar antes del envío|Time to pause before sending

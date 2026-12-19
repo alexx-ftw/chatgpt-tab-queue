@@ -5,6 +5,7 @@ test('optional followups differ from a required decision',()=>{
  assert.equal(isDecision('He terminado. ¿Quieres que también añada un gráfico?'),false);
  assert.equal(isDecision('Necesito que elijas. ¿Cuál prefieres?'),true);
  assert.equal(isDecision('¿Procedo?'),true);
+ assert.equal(isDecision('¿Quieres que también borre los originales?'),true);
  assert.equal(isDecision('Done. Would you also like me to export it?'),false);
 });
 test('conditional routing uses literal comparisons',()=>{
@@ -15,6 +16,7 @@ test('conditional routing uses literal comparisons',()=>{
 test('step-scoped loop detection normalizes formatting',async()=>{
  const mark=await flowMark({step:2},'Completado con éxito');
  assert.equal(mark,await flowMark({step:2},' completado   CON éxito '));
+ assert.notEqual(mark,await flowMark({step:2},'Completado con errores'));
  assert.notEqual(mark,await flowMark({step:1},'Completado con éxito'));
 });
 test('grace restarts after edits and a long sleep',()=>{

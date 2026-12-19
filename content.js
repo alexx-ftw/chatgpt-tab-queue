@@ -9,7 +9,7 @@
  }
  let draftTimer,pendingDraft,countdown,disposed=false,observer=null,interval=null;const listeners=[];
  function listen(target,type,fn,opts){target.addEventListener(type,fn,opts);listeners.push(()=>target.removeEventListener(type,fn,opts));}
- globalThis.__CQ2Content={version:VERSION,dispose(){disposed=true;clearTimeout(draftTimer);clearInterval(countdown);updateTitle();for(const remove of listeners)remove();observer?.disconnect();clearInterval(interval);clearTimeout(refreshTimer);clearTimeout(heartbeatTimer);clearTimeout(toastTimer);document.querySelectorAll('[data-cq-count]').forEach(n=>n.remove());jobList?.dispose();host?.remove();toast?.remove();for(const task of uploads.values())task.cancelled=true;try{chrome.runtime.onMessage.removeListener(onRuntimeMessage);}catch{}},nativeFiles:previous?.nativeFiles||new Map(),uiDrafts:previous?.uiDrafts||new Map()};
+ globalThis.__CQ2Content={version:VERSION,dispose(){flushDraft();disposed=true;clearTimeout(draftTimer);clearInterval(countdown);updateTitle();for(const remove of listeners)remove();observer?.disconnect();clearInterval(interval);clearTimeout(refreshTimer);clearTimeout(heartbeatTimer);clearTimeout(toastTimer);document.querySelectorAll('[data-cq-count]').forEach(n=>n.remove());jobList?.dispose();host?.remove();toast?.remove();for(const task of uploads.values())task.cancelled=true;try{chrome.runtime.onMessage.removeListener(onRuntimeMessage);}catch{}},nativeFiles:previous?.nativeFiles||new Map(),uiDrafts:previous?.uiDrafts||new Map()};
  const {rpc,storeFile,prettySize}=globalThis.CQClient;
  const FORM='form[data-chatgpt-composer],form[data-testid="composer"],form[data-thread-find-composer][data-composer-placement="thread"],form[data-type="unified-composer"],[data-role="composer"]';
  const EDITOR='[data-composer-markdown][contenteditable="true"],#prompt-textarea[contenteditable="true"],textarea#prompt-textarea,.ProseMirror[contenteditable="true"][role="textbox"],[data-testid="prompt-textarea"][contenteditable="true"][role="textbox"]';
@@ -326,6 +326,7 @@
   pendingDraft={key:t.id,text:snap.text,title:t.title};clearTimeout(draftTimer);draftTimer=setTimeout(flushDraft,600);
  },true);
  listen(window,'pagehide',flushDraft);
+ listen(window,'blur',flushDraft);
  listen(document,'visibilitychange',()=>{if(document.hidden)flushDraft();});
  listen(document,'compositionstart',()=>{composing=true;},true);
  listen(document,'compositionend',()=>{composing=false;},true);
