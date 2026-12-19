@@ -1,3 +1,4 @@
+import {blocked} from './network.mjs';
 export function budget(p,now){
  const minutes=p.minutes??0,failures=p.failures??0;
  if(!Number.isInteger(minutes)||minutes<0||minutes>10080||!Number.isInteger(failures)||failures<0||failures>50)throw Error('Revisa los límites de minutos y fallos.');
@@ -21,7 +22,7 @@ export function outside(c,now){
  return h.from<h.to?key<h.from||key>=h.to:key<h.from&&key>=h.to;
 }
 export function gate(j,c,now){
- return exhausted(j?.flow,now)||(outside(c,now)?'Fuera del horario local · '+c.hours.from+' – '+c.hours.to:'');
+ return blocked(j)||exhausted(j?.flow,now)||(outside(c,now)?'Fuera del horario local · '+c.hours.from+' – '+c.hours.to:'');
 }
 export function cutoff(j,c,now){
  let end=Math.min(j.expiresAt||Infinity,j.flow?.budget?.deadline||Infinity);

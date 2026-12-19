@@ -173,14 +173,16 @@ async function health(){
     });item.append(button);
    }
   }
-  if(!flow&&c.paused&&w?.chain){
+  if(!flow&&c.paused&&(w?.chain||j?.chain?.network)){
    const resume=el('button','Reanudar esta secuencia');
    resume.onclick=run(async()=>{await rpc('RESUME',{conversationId:c.id});await health();});item.append(resume);
   }
-  if(w?.chain){
+  if(j?.chain?.network)item.append(el('span',j.chain.label));
+  if(w?.chain||j?.chain?.network){
+   const chain=w?.chain||j.chain;
    const button=el('button','Cancelar siguientes pasos');
-   button.onclick=run(async()=>{if(confirm('¿Cancelar los siguientes pasos sin detener la respuesta en curso?')){await rpc('STUDIO',{action:'stop',id:w.chain.id});await health();}});
-   item.append(el('span',w.chain.label),button);
+   button.onclick=run(async()=>{if(confirm('¿Cancelar los siguientes pasos sin detener la respuesta en curso?')){await rpc('STUDIO',{action:'stop',id:chain.id});await health();}});
+   item.append(el('span',chain.label),button);
   }
   lanes.append(item);
  }
@@ -202,6 +204,46 @@ $('diagnose').onclick=run(async()=>{$('result').textContent=(await rpc('COMPATIB
 $('snapshots').onchange=run(async()=>{
  if(!$('snapshots').checked&&!confirm('¿Desactivar las copias y borrar todas las copias guardadas?'))return health();
  await rpc('SNAPSHOTS',{enabled:$('snapshots').checked});await health();
+});
+$('backup-version').onchange=()=>$('recover-list').replaceChildren();
+$('review-copy').onclick=run(async()=>{
+ const {queueRecovery,queueEarlier=[]}=await chrome.storage.local.get(['queueRecovery','queueEarlier']);
+ const at=$('backup-version').value||queueRecovery?.createdAt;
+ const data=[queueRecovery,...queueEarlier].find(x=>x&&x.createdAt===at);
+ if(!data)throw Error('Elige una copia disponible.');
+ const list=$('recover-list');list.replaceChildren(el('h3',new Date(at).toLocaleString()));
+ for(const j of data.state.jobs){
+  const card=el('details'),b=el('button','Recuperar para revisar');
+  card.className='lane';
+  card.append(el('summary',data.state.conversations[j.conversationId].title+' · '+j.text.slice(0,70)),el('pre',j.text),el('small',j.files.map(f=>f.name).join(' · ')),b);
+  b.onclick=run(async()=>{
+   if(!confirm('¿Añadir solo este mensaje para revisión, sin enviarlo ni reanudar la cola?'))return;
+   await rpc('RECOVER_ONE',{id:j.id,at});b.disabled=true;b.textContent='Recuperado';say('Revisa el mensaje en Todas las colas.');
+  });list.append(card);
+ }
+});
+$('audit').onclick=run(async()=>{
+ const db=await import('../core/db.mjs'),s=await db.getState(),out=$('audit-result');
+ out.textContent='Comprobando referencias…';
+ const seen=new Set();
+ for(const j of s.jobs){
+  if(!s.conversations[j.conversationId]||seen.has(j.id))throw Error('Se encontró un pendiente duplicado o sin destino.');
+  seen.add(j.id);
+ }
+ const files=new Map(s.jobs.flatMap(j=>j.files.map(f=>[f.id,f])));let n=0;
+ for(const [id,item] of files){
+  out.textContent='Verificando '+(++n)+' de '+files.size;
+  const f=await db.getFile(id);
+  if(!f?.ready||item.signature&&item.signature!==f.signature)throw Error('Revisa el archivo '+item.name);
+  let bytes=0;
+  for(let i=0;i<f.next;i++)bytes+=(await db.readPart(id,i)).byteLength;
+  if(bytes!==item.size)throw Error('Faltan datos de '+item.name);
+ }
+ out.textContent=n+' adjuntos comprobados.';
+});
+$('prune').onclick=run(async()=>{
+ if(!confirm('¿Eliminar los archivos sin referencias de más de siete días?'))return;
+ const db=await import('../core/db.mjs');await db.cleanOrphans();say('Limpieza terminada.');
 });
 $('download').onclick=run(async()=>{
  const {queueRecovery,queueEarlier=[]}=await chrome.storage.local.get(['queueRecovery','queueEarlier']);

@@ -2,7 +2,7 @@
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Flujos · ChatGPT Queue</title><link rel="stylesheet" href="manager.css"><link rel="stylesheet" href="studio.css"></head>
 <body><main>
 <header><a href="manager.html">← Todas las colas</a><h1>Flujos y mensajes</h1></header>
-<nav><button id="mode-flow" aria-pressed="true">Flujo entre chats</button><button id="mode-import">Importar y repetir</button><button id="mode-health">Supervisión</button></nav>
+<nav><a href="network.html">Flujos paralelos ↗</a><button id="mode-flow" aria-pressed="true">Flujo entre chats</button><button id="mode-import">Importar y repetir</button><button id="mode-health">Supervisión</button></nav>
 <section id="flow">
 <div class="commands"><select id="library" aria-label="Secuencia guardada"><option value="">Secuencias locales</option></select><button id="save">Guardar como…</button><button id="forget">Eliminar</button></div>
 <p class="muted">Cada paso espera la respuesta del anterior. Inserta <code>{{respuesta}}</code> donde quieras compartir ese texto con el chat de destino.</p>
@@ -28,7 +28,9 @@
 <h2>Actividad local</h2><p id="cost"></p><button id="diagnose">Comprobar compatibilidad</button><pre id="result"></pre>
 <h2>Copia de seguridad</h2><label class="inline"><input id="snapshots" type="checkbox">Conservar las tres últimas copias estables en este navegador</label>
 <p class="muted">Incluye mensajes y hasta 16 MiB de adjuntos. Las copias permanecen al vaciar la cola. Desactiva esta opción para borrarlas. Puedes descargar una y recuperarla en pausa desde Transferir cola.</p>
-<p id="saved"></p><div class="commands"><select id="backup-version" aria-label="Fecha de la copia"></select><button id="download">Descargar copia</button><a href="transfer.html">Transferir cola</a></div>
+<p id="saved"></p><div class="commands"><select id="backup-version" aria-label="Fecha de la copia"></select><button id="download">Descargar copia</button><button id="review-copy">Recuperar mensaje</button><a href="transfer.html">Transferir cola</a></div>
+<div id="recover-list"></div>
+<h2>Almacenamiento</h2><div class="commands"><button id="audit">Verificar adjuntos</button><button id="prune">Limpiar archivos sin uso de más de 7 días</button></div><p id="audit-result" role="status"></p>
 </section>
 <datalist id="chats"></datalist>
 <p role="status" id="status"></p>

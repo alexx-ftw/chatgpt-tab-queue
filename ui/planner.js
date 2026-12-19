@@ -11,11 +11,14 @@
   }));
  }
  function templateList(){
-  $('template').replaceChildren(new Option('Usar plantilla…',''),...templates.map((t,i)=>new Option(t.name,String(i))));
+  templates.sort((a,b)=>Number(!!b.favorite)-Number(!!a.favorite));
+  $('star-template').hidden=true;
+  $('template').replaceChildren(new Option('Usar plantilla…',''),...templates.map((t,i)=>new Option((t.favorite?'★ ':'')+t.name,String(i))));
   $('delete-template').hidden=true;
  }
  $('template').onchange=()=>{
   const t=templates[$('template').value];$('delete-template').hidden=!t;
+  $('star-template').hidden=!t;$('star-template').textContent=t?.favorite?'★ Desfijar':'☆ Favorita';
   if(t&&(!body.value||confirm('¿Sustituir el texto actual por la plantilla?')))body.value=t.text;
  };
  async function persist(next){
@@ -27,6 +30,7 @@
   if(templates.some(t=>t.name===name)&&!confirm('¿Reemplazar la plantilla existente?'))return;
   persist([...templates.filter(t=>t.name!==name),{name,text:body.value}]);
  };
+ $('star-template').onclick=()=>persist(templates.map((t,i)=>String(i)===$('template').value?{...t,favorite:!t.favorite}:t));
  $('delete-template').onclick=()=>{if(confirm('¿Eliminar esta plantilla?'))persist(templates.filter((_,i)=>String(i)!==$('template').value));};
  $('insert-reply').onclick=()=>{body.setRangeText('{{respuesta}}',body.selectionStart,body.selectionEnd,'end');body.focus();};
  function destination(){

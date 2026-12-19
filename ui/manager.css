@@ -125,3 +125,9 @@ button,.button-link{font:13px/1.35 var(--q-font);display:inline-flex;align-items
  #queues .review-row {gap:4px;flex-wrap:wrap}
  #queues .cq-body {min-width:0;font-size:13px}
 }
+
+#overall{width:min(190px,100%);height:6px;accent-color:#10a37f}
+.conversation-title .pin{min-height:24px;padding:1px 5px;font-size:17px}
+.pin[aria-pressed=true]{color:var(--warning)}
+#queues .conversation:not(:focus-within):not(:has([data-editing])){content-visibility:auto;contain-intrinsic-size:auto 200px}
+#recover-list pre{white-space:pre-wrap;overflow-wrap:anywhere}

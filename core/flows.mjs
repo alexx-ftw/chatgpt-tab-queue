@@ -1,3 +1,4 @@
+import {startNetwork,completeNode,blocked} from './network.mjs';
 import {advance,budget,fieldsFor,renderStep,exhausted} from './run.mjs';
 import {matches} from './assist.mjs';
 import {addJob,targetFromURL} from './model.mjs';
@@ -50,6 +51,7 @@ export function importRows(s,p,now){
 }
 export function nextStep(s,w,snap,reply,now){
  const flow=w.flow;
+ if(flow?.network)return completeNode(s,w,snap,reply);
  if(flow&&flow.left>1&&(flow.nodes[flow.step-1].yes||flow.nodes[flow.step-1].no)){
   const node=flow.nodes[flow.step-1];
   if(!snap.finalId||snap.finalId===w.beforeFinal||snap.lastUser?.id!==w.receiptId||reply?.id!==snap.finalId||!reply?.text?.trim()||reply.text.length>100000)throw Error('No se pudo verificar el último turno del flujo.');
@@ -75,6 +77,7 @@ export function cancelChain(s,id){
   if(j.status==='queued'&&!j.attempt&&!j.files.length&&!s.conversations[j.conversationId]?.editPause){
    s.jobs.splice(s.jobs.indexOf(j),1);
   }else{
+   if(blocked(j)&&j.status==='queued'){j.status='held';j.reason='Flujo cancelado. Revisa las variables pendientes.';}
    delete j.flow;delete j.recurrence;delete j.chainId;
    if(['preparing','queued'].includes(j.status)){
     const c=s.conversations[j.conversationId];c.paused=true;c.reason='Secuencia cancelada. Revisa el pendiente antes de continuar.';
@@ -92,12 +95,13 @@ export function studioRequest(s,p,now){
  if(!p.requestId||typeof p.requestId!=='string'||p.requestId.length>80)throw Error('Vuelve a abrir el gestor.');
  const prior=s.requests?.find(r=>r.id===p.requestId);
  if(prior)return prior.result;
- if(!['flow','import'].includes(p.action))throw Error('Acción no reconocida.');
- const result=p.action==='flow'?startFlow(s,p,now):importRows(s,p,now);
+ if(!['network','flow','import'].includes(p.action))throw Error('Acción no reconocida.');
+ const result=p.action==='network'?startNetwork(s,p,now):p.action==='flow'?startFlow(s,p,now):importRows(s,p,now);
  s.requests=[{id:p.requestId,result},...(s.requests||[])].slice(0,200);
  return result;
 }
 export function chainInfo({flow,recurrence}){
+ if(flow?.network)return {id:flow.id,network:true,label:'Nodo '+flow.step+(blocked({flow})?' · '+blocked({flow}):'')};
  return flow?{id:flow.id,checkpoint:flow.checkpoint?.step||0,step:flow.step,budget:flow.budget,blocked:exhausted(flow,Date.now()),label:'Paso '+flow.step+' · '+flow.left+' turnos máx.'}:recurrence?{id:recurrence.id,label:'Repetir cada '+recurrence.minutes+' min · '+recurrence.left+' más'}:null;
 }
 export function simulate(p,replies,projects={},now=Date.now()){

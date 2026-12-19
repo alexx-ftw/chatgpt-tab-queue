@@ -108,6 +108,13 @@
     try{await rpc('SETTINGS',{folded:collapsed});}
     catch(e){applyFold(!collapsed);throw e;}
    },'fold');
+   host.addEventListener('pointerenter',()=>{
+    if(host.dataset.minimal&&list.hidden&&host.dataset.manual!=='true'){applyFold(false);host.dataset.peek='true';}
+   });
+   host.addEventListener('pointerleave',()=>{
+    if(host.dataset.peek&&!jobList.editing&&!shadow.activeElement&&host.dataset.minimal)applyFold(true);
+    delete host.dataset.peek;
+   });
    fold.setAttribute('aria-expanded','true');fold.setAttribute('aria-controls','cq-items');
    statusNode.onpointerdown=e=>{
     if(!state.settings.floating||e.button!==0)return;
@@ -396,6 +403,7 @@
   const receiptSelector='[data-user-message-bubble="true"],[data-message-author-role="user"],[data-chatgpt-search-unit-key$=":user"]';
   const completionSelector='[data-talvt-turn-state],[data-final-response]';
   observer=new MutationObserver(records=>{
+   if(document.hidden&&state&&!state.jobs.length&&!nativeFiles.size&&!Object.values(state.conversations).some(c=>c.waiting))return;
    if(records.some(r=>{
     // React may remove only our sibling panel while keeping the same form.
     if(host&&[...r.removedNodes].some(n=>n===host||n.contains?.(host)))return true;
@@ -415,6 +423,7 @@
   observer.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['aria-label','disabled','aria-disabled','data-map-composer-conversation','data-above-composer-conversation-id','hidden','aria-hidden','inert','class','style','data-visible','data-active','data-message-id','data-chatgpt-search-message-ids','data-chatgpt-search-unit-key','data-talvt-turn-state','data-final-response','data-accepted-prompt-id']});
   let idleChecks=0;
   interval=setInterval(()=>{
+   if(document.hidden&&state&&!state.jobs.length&&!nativeFiles.size&&!Object.values(state.conversations).some(c=>c.waiting))return;
    if(!state?.jobs?.length&&!nativeFiles.size&&!Object.values(state?.conversations||{}).some(c=>c.waiting)&&++idleChecks%6)return;
    heartbeat(true).catch(()=>{});
   },5000);

@@ -5,7 +5,7 @@ import {conflicts,version,reviewAction,reversible,validUndo,restoreChange} from 
 import {mergePlan,applyMerge,profile} from './core/control.mjs';
 import {studioRequest,chainInfo} from './core/flows.mjs';
 import {watchQueue,active} from './core/watch.mjs';
-import {exportBackup} from './core/backup.mjs';
+import {exportBackup,recoverOne} from './core/backup.mjs';
 import {uiEditOwner} from './core/editing.mjs';
 import './core/adapter.js';
 import './core/frame-page.js';
@@ -334,6 +334,13 @@ async function handle(m,sender){
    const {result}=await coordinator.change(s=>studioRequest(s,m,Date.now()));
    if(m.at>Date.now())await chrome.alarms.create('queue-planned-'+crypto.randomUUID(),{when:m.at}).catch(()=>{});
    schedule();return result;
+  }
+  case 'RECOVER_ONE':{
+   if(!who.ui)throw Error('Abre el gestor.');
+   const {queueRecovery,queueEarlier=[]}=await chrome.storage.local.get(['queueRecovery','queueEarlier']);
+   const data=[queueRecovery,...queueEarlier].find(x=>x&&x.createdAt===m.at);
+   if(!data)throw Error('La copia ya no está disponible.');
+   return recoverOne(data,m.id,coordinator.change);
   }
   case 'SNAPSHOTS':{
    if(!who.ui)throw Error('Abre el gestor.');
