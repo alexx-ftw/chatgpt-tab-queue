@@ -36,6 +36,10 @@
   function render(){
     if(!state)return;
     const count=state.jobs.length,totalGroups=new Set(state.jobs.map(j=>j.conversationId)).size;
+    const shortcut=state.settings.shortcut||'Tab';
+    if(document.activeElement!==$('shortcut'))$('shortcut').value=shortcut;
+    for(const k of document.querySelectorAll('.current-key'))V.text(k,shortcut);
+    if(!$('activity').hidden)renderActivity();
     V.text($('summary'),`${count} mensaje${count===1?'':'s'} pendiente${count===1?'':'s'} · ${totalGroups} conversación${totalGroups===1?'':'es'}${state.paused?' · En pausa':''}`);
     V.text($('pause'),state.paused?'Reanudar todo':'Pausar todo');$('pause').disabled=!count&&!state.paused;$('clear').disabled=!count;$('preserve').checked=state.settings.preserveModel;
     V.text($('count-all'),count);V.text($('count-paused'),state.jobs.filter(j=>state.paused||state.conversations[j.conversationId]?.paused).length);V.text($('count-review'),state.jobs.filter(j=>['held','error','uncertain'].includes(j.status)).length);
@@ -57,7 +61,7 @@
       v.clear.disabled=!g.all.length;
       const note=v.pause.disabled?'Cola en pausa. Revisa los mensajes marcados para continuar.':g.all.some(j=>j.reason===c.reason)?'':c.reason;
       V.text(v.note,note||'');v.note.hidden=!note;
-      const positions=new Map(g.all.map((j,i)=>[j.id,i]));v.list.update(g.jobs,{paused:state.paused||c.paused,positions});nodes.push(v.node);
+      const positions=new Map(g.all.map((j,i)=>[j.id,i]));v.list.update(g.jobs,{all:g.all,filtered,paused:state.paused||c.paused,positions});nodes.push(v.node);
     }
     // Keep filtered groups cached without touching their row identity. Their data
     // is reconciled against durable state again before they are shown.
@@ -77,6 +81,29 @@
     for(const d of ds){let v=backupViews.get(d.token);if(!v){const node=V.el('div',undefined,'backup-row'),title=V.el('p'),controls=V.el('div',undefined,'controls');controls.append(action('Copiar borrador',async()=>{const b=await rpc('GET_DRAFT_BACKUP',{token:d.token});await navigator.clipboard.writeText(b.text);notice('Borrador copiado. Pégalo en la conversación correcta.');}),action('Eliminar copia',async()=>{if(confirm('¿Eliminar esta copia? Hazlo solo después de recuperar el borrador.')){await rpc('DISMISS_DRAFT_BACKUP',{token:d.token});await refresh();}}));node.append(title,controls);v={node,title};backupViews.set(d.token,v);}const cid=state.aliases[d.conversationId]||d.conversationId;V.text(v.title,state.conversations[cid]?.title||'Borrador conservado');nodes.push(v.node);}
     for(const id of backupViews.keys())if(!ds.some(d=>d.token===id))backupViews.delete(id);V.sync(out,nodes);
   }
+  function renderActivity(){
+    const items=[...(state.history||[]).map(h=>({...h,at:h.sentAt,status:'sent'})),...(state.failures||[])]
+      .sort((a,b)=>b.at-a.at).slice(0,100);
+    const rows=items.map(h=>{
+      const row=V.el('li'),date=new Date(h.at);
+      const status=h.status==='sent'?(h.confirmation==='manual'?'Confirmado manualmente':'Enviado'):h.status==='uncertain'?'Sin confirmar':'Fallido';
+      const cid=state.aliases[h.conversationId]||h.conversationId;
+      row.dataset.status=h.status;
+      row.append(V.el('strong',status),V.el('span',state.conversations[cid]?.title||'Conversación'),V.el('time',date.toLocaleString('es-ES',{dateStyle:'short',timeStyle:'short'})));
+      return row;
+    });
+    $('activity-list').replaceChildren(...(rows.length?rows:[V.el('li','Todavía no hay actividad.')]));
+  }
+  function activityOpen(open){
+    $('activity').hidden=!open;$('activity-toggle').setAttribute('aria-expanded',String(open));
+    if(open&&state)renderActivity();else $('activity-toggle').focus();
+  }
+  $('activity-toggle').onclick=()=>activityOpen($('activity').hidden);
+  $('activity-close').onclick=()=>activityOpen(false);
+  $('shortcut').onchange=async()=>{
+    try{await rpc('SETTINGS',{shortcut:$('shortcut').value});await load();notice('Atajo actualizado.');}
+    catch(e){report(e);await load();}
+  };
   function tools(open){$('tools').hidden=!open;$('tools-toggle').setAttribute('aria-expanded',String(open));if(!open)$('tools-toggle').focus({preventScroll:true});}
   $('tools-toggle').addEventListener('click',()=>tools($('tools').hidden));$('tools-close').addEventListener('click',()=>tools(false));
   $('help-toggle').addEventListener('click',()=>{const open=$('help-content').hidden;$('help-content').hidden=!open;$('help-toggle').setAttribute('aria-expanded',String(open));});

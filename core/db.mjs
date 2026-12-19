@@ -59,7 +59,7 @@ export async function deleteFile(id){
   await end;
 }
 export async function cleanOrphans(){
-  const s=await getState(),referenced=new Set(s.jobs.flatMap(j=>j.files.map(f=>f.id)));
+  const s=await getState(),referenced=new Set([...s.jobs,...(s.removals||[]).map(r=>r.job)].flatMap(j=>j.files.map(f=>f.id)));
   const db=await openDB(),files=await request(db.transaction('files').objectStore('files').getAll());
   for(const f of files)if(!referenced.has(f.id)&&f.createdAt<Date.now()-7*86400000)await deleteFile(f.id);
 }

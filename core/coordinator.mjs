@@ -10,7 +10,16 @@ export function createCoordinator({store,io}) {
   const idle=new Map(),pendingFileCleanup=new Set();
   const now=()=>io.now?.()??Date.now();
   const emit=async()=>{try{await io.changed?.();}catch{}};
-  const change=async fn=>{const v=await store.changeState(fn);await emit();return v;};
+  const change=async fn=>{const v=await store.changeState(s=>{
+    const prior=new Map(s.jobs.map(j=>[j.id,j.status]));
+    const result=fn(s);
+    for(const j of s.jobs)if(['error','uncertain'].includes(j.status)&&prior.get(j.id)!==j.status){
+      // Record only metadata, never message text, filenames or raw errors.
+      (s.failures??=[]).unshift({id:j.id,conversationId:j.conversationId,status:j.status,at:now(),fileCount:j.files.length});
+      s.failures.length=Math.min(100,s.failures.length);
+    }
+    return result;
+  });await emit();return v;};
   const find=(s,id)=>s.jobs.find(j=>j.id===id);
   async function live(id,status=null){const s=await store.getState(),j=find(s,id);return j&&(!status||j.status===status)&&!s.paused&&!s.conversations[j.conversationId]?.paused?j:null;}
   async function fail(id,reason,uncertain=false){
@@ -56,7 +65,7 @@ export function createCoordinator({store,io}) {
     for(const id of [...pendingFileCleanup]){
       // Confirmation has already committed. A storage cleanup error must not
       // turn it into a failed send or trigger another dispatch.
-      try{const s=await store.getState();if(!s.jobs.some(j=>j.files.some(f=>f.id===id)))await store.deleteFile(id);pendingFileCleanup.delete(id);}catch{}
+      try{const s=await store.getState();if(![...s.jobs,...(s.removals||[]).map(r=>r.job)].some(j=>j.files.some(f=>f.id===id)))await store.deleteFile(id);pendingFileCleanup.delete(id);}catch{}
     }
   }
   async function tidy(job){
@@ -64,10 +73,51 @@ export function createCoordinator({store,io}) {
     try{await io.sendTab(job.attempt.tabId,{channel:'cq2',type:'CANCEL_UPLOAD',token:job.attempt.token});}catch{}
     await endGuards(job);
   }
+  async function move(id,to,priority=false){
+    return (await change(s=>{
+      const j=find(s,id),cid=j?.conversationId,c=s.conversations[cid];
+      if(!j||!c||j.status!=='queued'||hasEdits(c))throw Error('Termina la edición o espera al envío en curso.');
+      const lane=s.jobs.filter(x=>x.conversationId===cid),from=lane.indexOf(j);
+      const dest=priority?0:lane.findIndex(x=>x.id===to);
+      if(dest<0||lane.slice(Math.min(from,dest),Math.max(from,dest)+1).some(x=>x.status!=='queued'))
+        throw Error('Solo puedes mover pendientes del mismo chat sin cruzar un envío o revisión.');
+      if(priority&&(s.paused||c.paused))throw Error('Reanuda la cola antes de enviar o cambia el orden con las flechas.');
+      lane.splice(from,1);lane.splice(dest,0,j);
+      let i=0;s.jobs=s.jobs.map(x=>x.conversationId===cid?lane[i++]:x);
+      c.nextCheckAt=0;return true;
+    })).result;
+  }
+  async function discard(id){
+    return (await change(s=>{
+      const j=find(s,id);
+      if(!j||j.status!=='queued'||j.attempt||hasEdits(s.conversations[j.conversationId]))throw Error('El pendiente cambió. Revisa la cola.');
+      const index=s.jobs.indexOf(j),expires=now()+15000;
+      (s.removals??=[]).push({job:j,index,expires});
+      s.jobs.splice(index,1);s.cancelEpoch=(s.cancelEpoch||0)+1;
+      return {id,expires};
+    })).result;
+  }
+  async function undo(id){
+    return (await change(s=>{
+      const entry=s.removals?.find(r=>r.job.id===id);
+      if(!entry||entry.expires<=now()||find(s,id))throw Error('Ya no se puede deshacer esta retirada.');
+      const j=entry.job,cid=s.aliases[j.conversationId]||j.conversationId;
+      if(!s.conversations[cid])throw Error('El destino ha cambiado.');
+      j.conversationId=cid;
+      const active=s.jobs.findLastIndex(x=>x.conversationId===cid&&x.status!=='queued');
+      s.jobs.splice(Math.max(active+1,entry.index),0,j);
+      s.removals.splice(s.removals.indexOf(entry),1);
+      return true;
+    })).result;
+  }
   async function clear(conversationId=null){
     const state=await store.getState(),scope=state.aliases[conversationId]||conversationId;
     enterMaintenance(scope);try{
-    const {result:removed}=await change(s=>{const items=clearQueue(s,conversationId);for(const h of Object.values(s.helpers||{}))if(items.some(j=>j.id===h.jobId))h.jobId=null;return items;});
+    const {result:removed}=await change(s=>{const items=clearQueue(s,conversationId);
+      s.removals=(s.removals||[]).filter(r=>{
+        if(scope&&(s.aliases[r.job.conversationId]||r.job.conversationId)!==scope)return true;
+        items.push(r.job);return false;
+      });for(const h of Object.values(s.helpers||{}))if(items.some(j=>j.id===h.jobId))h.jobId=null;return items;});
     for(const j of removed)await tidy(j);
     await deleteUnreferenced(removed);return {removed:removed.length};
     }finally{leaveMaintenance(scope);}
@@ -447,6 +497,14 @@ export function createCoordinator({store,io}) {
     if(maintenance)return;
     await retryFileCleanup();
     let s=await store.getState();
+    if(s.removals?.some(r=>r.expires<=now())){
+      const {result:expired}=await change(state=>{
+        const cutoff=now(),items=(state.removals||[]).filter(r=>r.expires<=cutoff);
+        state.removals=(state.removals||[]).filter(r=>r.expires>cutoff);
+        return items.map(r=>r.job);
+      });
+      await deleteUnreferenced(expired);s=await store.getState();
+    }
     if(s.version!==4||s.helper||!s.helpers){await change(migrateState);s=await store.getState();}
     const ids=new Set([...s.jobs.map(j=>j.conversationId),...Object.keys(s.helpers)]);
     const work=[];
@@ -472,7 +530,7 @@ export function createCoordinator({store,io}) {
     }
     await Promise.all(work);
   }
-  return {tick,clear,remove,confirmDelivered,pause,resume,retry,uploadResult,change,emit,
+  return {tick,clear,remove,move,discard,undo,confirmDelivered,pause,resume,retry,uploadResult,change,emit,
     // Enqueue cleanup atomically, even when an EDIT_BEGIN has not committed yet.
     abandonTabEdits:tabId=>change(s=>abandonTabEdits(s,tabId)),
     reconcileUIEdits:async runtime=>{

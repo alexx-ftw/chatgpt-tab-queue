@@ -42,6 +42,17 @@ v0.5.1 database/client modules. It is a data-transfer tool, not an updater.
 Transfer files contain private data: never upload them to this repository.
 The transfer screen currently caps total attachment data at 256 MiB.
 
+## v0.9.0 · Control de mensajes
+
+[Panel compacto](docs/panel-v090.png) · [Gestor de colas](docs/manager-v090.png)
+
+- Arrastra el número de un pendiente dentro del mismo chat. También puedes pulsarlo y elegir Subir o Bajar, o usar Alt + ↑ / ↓ con el número enfocado. Quita los filtros para ver el orden completo.
+- El avión de papel da prioridad al mensaje y solicita el envío cuando el chat esté libre. Respeta las pausas, los turnos en curso, las revisiones y los borradores.
+- Al retirar un pendiente sin intento de envío, pulsa Deshacer en 15 segundos para recuperarlo con sus adjuntos. Vaciar una cola descarta también las recuperaciones de esa cola. Los envíos iniciados y las retiradas en bloque quedan fuera de Deshacer.
+- Pulsa un archivo PNG, JPEG, WebP, GIF o AVIF de hasta 12 MiB para ver una miniatura local. Se muestran el tiempo en cola y la configuración del modelo cuando está disponible.
+- El panel recuerda si lo plegaste. En Ajustes y herramientas puedes elegir Tab, Alt + Enter o Ctrl + Mayús + Enter. Enter conserva el envío habitual.
+- Historial muestra hasta 100 eventos recientes, con fecha, conversación y resultado. Los fallos empiezan a registrarse en esta versión. Los eventos no guardan textos, imágenes ni nombres de archivo.
+
 ## v0.8.0 · Panel de colas
 
 La flecha pliega los mensajes sin pausar los envíos. «Ver más» despliega las vistas previas largas. Los controles de edición, copia y retirada permanecen visibles. Si un mensaje bloquea la reanudación, revisa su aviso y comprueba el historial antes de reintentar o confirmar.

@@ -13,7 +13,7 @@ function safeKeys(value){
 export function validateBackup(data){
  safeKeys(data);
  if(data?.format!=='chatgpt-queue-backup'||data.version!==1||!Array.isArray(data.state?.jobs)||!Array.isArray(data.files)||!Array.isArray(data.parts))throw Error('Copia de cola no válida.');
- const s=structuredClone(data.state);
+ const s=structuredClone(data.state);delete s.removals;delete s.failures;
  if(!s.conversations||typeof s.conversations!=='object'||!s.aliases||typeof s.aliases!=='object'||!Array.isArray(s.history)||!s.settings||data.files.length>10000||s.jobs.length>10000)throw Error('Estructura de copia no válida.');
  const ids=new Set(),needed=new Set();
  for(const [id,c] of Object.entries(s.conversations)){
@@ -50,6 +50,7 @@ export async function exportBackup(){
  const db=await openDB(),tx=db.transaction(['meta','files','parts'],'readonly');
  const [state,allFiles,allParts]=await Promise.all([request(tx.objectStore('meta').get('state')),request(tx.objectStore('files').getAll()),request(tx.objectStore('parts').getAll())]);
  const out={format:'chatgpt-queue-backup',version:1,createdAt:new Date().toISOString(),state:state||initial,files:allFiles.filter(f=>ids.has(f.id)),parts:allParts.filter(p=>ids.has(p.fileId)).sort((a,b)=>a.fileId.localeCompare(b.fileId)||a.index-b.index).map(p=>({fileId:p.fileId,index:p.index,data:encoded(p.bytes)}))};
+ delete out.state.removals;delete out.state.failures;
  validateBackup(out);
  if((await getState()).revision!==out.state.revision)throw Error('La cola cambió durante la exportación. Repite la operación.');
  return out;
@@ -58,7 +59,7 @@ export async function importBackup(data){
  const incoming=validateBackup(data),db=await openDB(),tx=db.transaction(['meta','files','parts'],'readwrite'),end=done(tx);
  try{
   const meta=tx.objectStore('meta'),current=await request(meta.get('state'));
-  if(current?.jobs?.length||Object.keys(current?.draftBackups||{}).length||Object.values(current?.conversations||{}).some(c=>c.waiting))throw Error('Importa en una instalación sin cola ni borradores guardados. No se sobrescribirá nada.');
+  if(current?.removals?.length||current?.jobs?.length||Object.keys(current?.draftBackups||{}).length||Object.values(current?.conversations||{}).some(c=>c.waiting))throw Error('Importa en una instalación sin cola ni borradores guardados. No se sobrescribirá nada.');
   for(const f of incoming.files)tx.objectStore('files').put(f);
   for(const p of incoming.parts)tx.objectStore('parts').put(p);
   meta.put(incoming.state,'state');await end;return incoming.state.jobs.length;
