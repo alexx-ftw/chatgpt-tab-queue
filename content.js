@@ -11,7 +11,7 @@
  function listen(target,type,fn,opts){target.addEventListener(type,fn,opts);listeners.push(()=>target.removeEventListener(type,fn,opts));}
  globalThis.__CQ2Content={version:VERSION,dispose(){disposed=true;updateTitle();for(const remove of listeners)remove();observer?.disconnect();clearInterval(interval);clearTimeout(refreshTimer);clearTimeout(heartbeatTimer);clearTimeout(toastTimer);document.querySelectorAll('[data-cq-count]').forEach(n=>n.remove());jobList?.dispose();host?.remove();toast?.remove();for(const task of uploads.values())task.cancelled=true;try{chrome.runtime.onMessage.removeListener(onRuntimeMessage);}catch{}},nativeFiles:previous?.nativeFiles||new Map(),uiDrafts:previous?.uiDrafts||new Map()};
  const {rpc,storeFile,prettySize}=globalThis.CQClient;
- const FORM='form[data-chatgpt-composer],form[data-thread-find-composer][data-composer-placement="thread"],form[data-type="unified-composer"],[data-role="composer"]';
+ const FORM='form[data-chatgpt-composer],form[data-testid="composer"],form[data-thread-find-composer][data-composer-placement="thread"],form[data-type="unified-composer"],[data-role="composer"]';
  const EDITOR='[data-composer-markdown][contenteditable="true"],#prompt-textarea[contenteditable="true"],textarea#prompt-textarea,.ProseMirror[contenteditable="true"][role="textbox"],[data-testid="prompt-textarea"][contenteditable="true"][role="textbox"]';
  const clean=s=>String(s??'').trim();
  let state=null,host,shadow,list,statusNode,pauseButton,clearButton,noticeNode,jobList,mountedCid;
@@ -259,12 +259,8 @@
  }
  listen(document,'keydown',e=>{
   const shortcut=state?.settings?.shortcut||'Tab';
-  const matches=shortcut==='Ctrl+Enter'?e.key==='Enter'&&e.ctrlKey&&!e.shiftKey&&!e.altKey:
-   shortcut==='Alt+Q'?e.key.toLowerCase()==='q'&&e.altKey&&!e.shiftKey&&!e.ctrlKey:
-   shortcut==='Ctrl+Shift+Q'?e.key.toLowerCase()==='q'&&e.ctrlKey&&e.shiftKey&&!e.altKey:
-   shortcut==='Alt+Enter'?e.key==='Enter'&&e.altKey&&!e.ctrlKey&&!e.shiftKey:
-   shortcut==='Ctrl+Shift+Enter'?e.key==='Enter'&&e.ctrlKey&&e.shiftKey&&!e.altKey:
-   e.key==='Tab'&&!e.shiftKey&&!e.ctrlKey&&!e.altKey;
+  const key=e.key.length===1?e.key.toUpperCase():e.key;
+  const matches=[e.ctrlKey?'Ctrl':'',e.altKey?'Alt':'',e.shiftKey?'Shift':'',key].filter(Boolean).join('+')===shortcut&&!e.getModifierState?.('AltGraph');
   if(!matches||e.metaKey||e.defaultPrevented||e.isComposing||composing||state?.isHelper)return;
   if(capturedTab&&e.repeat){e.preventDefault();e.stopImmediatePropagation();return;}
   const editor=e.target?.closest?.(EDITOR),anchor=globalThis.CQPage({cmd:'uiAnchor'});if(!editor||!anchor?.form||anchor.editor!==editor||editor.closest('[data-cq-reservation]')||nativeTabContext(editor))return;
@@ -329,7 +325,9 @@
   if(disposed)return;
   // State invalidations are best-effort. Recover from a missed notification on
   // navigation/visibility and on the existing five-second heartbeat.
-  if(force||!state){await refresh();if(disposed||!state)return;}const snap=inspect(),t=target(snap);
+  if(force||!state){await refresh();if(disposed||!state)return;}
+  if(!host&&!state.jobs.length&&!nativeFiles.size&&!Object.values(state.conversations||{}).some(c=>c.waiting))return;
+  const snap=inspect(),t=target(snap);
   for(const [id,drafts] of uiDrafts)if(id!==t.id&&!drafts.size)uiDrafts.delete(id);
   for(const [id,card] of seenCards)if(id!==t.id&&!nativeFiles.has(id)&&!card.capturedAt)seenCards.delete(id);
   const seen=seenCards.get(t.id)||{};

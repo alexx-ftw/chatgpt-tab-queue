@@ -30,7 +30,8 @@
  $('command-open').onclick=show;$('command-close').onclick=()=>commands.close();
  filter.oninput=populate;filter.onkeydown=e=>{if(e.key==='Enter')items.firstElementChild?.click();if(e.key==='ArrowDown')items.firstElementChild?.focus();};
  document.addEventListener('keydown',e=>{
-  if(shortcut==='off'||e.repeat||e.isComposing||e.altKey||e.metaKey||!e.ctrlKey||e.key.toLowerCase()!=='k'||e.shiftKey!==(shortcut==='Ctrl+Shift+K')||document.querySelector('dialog[open]'))return;
+  const key=e.key.length===1?e.key.toUpperCase():e.key;
+  if(shortcut==='off'||e.repeat||e.isComposing||e.metaKey||e.defaultPrevented||e.getModifierState?.('AltGraph')||[e.ctrlKey?'Ctrl':'',e.altKey?'Alt':'',e.shiftKey?'Shift':'',key].filter(Boolean).join('+')!==shortcut||document.querySelector('dialog[open]'))return;
   e.preventDefault();show();
  });
  $('palette').onchange=()=>{shortcut=$('palette').value;CQClient.rpc('SETTINGS',{palette:shortcut}).catch(()=>{});};
@@ -59,7 +60,7 @@
   $('plan-upload').files=data.files;$('file-progress').textContent=data.files.length+' archivos adjuntos';
  });
  globalThis.CQCommands=s=>{
-  shortcut=s.settings.palette||'off';$('palette').value=shortcut;$('titles').checked=!!s.settings.titles;
+  shortcut=s.settings.palette||'off';if(![...$('palette').options].some(o=>o.value===shortcut))$('palette').add(new Option(shortcut,shortcut));$('palette').value=shortcut;$('titles').checked=!!s.settings.titles;
   $('command-open').title=shortcut==='off'?'Comandos':shortcut;
   const waiting=Object.values(s.conversations).filter(c=>c.waiting).length;
   const flagged=s.stalled?.length||0;

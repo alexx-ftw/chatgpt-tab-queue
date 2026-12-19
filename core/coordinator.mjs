@@ -1,3 +1,4 @@
+import {asks,reversible} from './review.mjs';
 import {logChanges,mismatch} from './control.mjs';
 import {nextStep} from './flows.mjs';
 import {schedulePlan,available,readyAfter,stopReason} from './workflows.mjs';
@@ -22,6 +23,7 @@ export function createCoordinator({store,io}) {
       (s.failures??=[]).unshift({id:j.id,conversationId:j.conversationId,status:j.status,at:now(),fileCount:j.files.length});
       s.failures.length=Math.min(100,s.failures.length);
     }
+    if(store.NO_CHANGE&&result===store.NO_CHANGE)return result;
     logChanges(s,prior,now());return result;
   });await emit();return v;};
   const find=(s,id)=>s.jobs.find(j=>j.id===id);
@@ -103,9 +105,10 @@ export function createCoordinator({store,io}) {
         throw Error('Solo puedes mover pendientes del mismo chat sin cruzar un envío o revisión.');
       if(priority&&(s.paused||c.paused))throw Error('Reanuda la cola antes de enviar o cambia el orden con las flechas.');
       if(priority&&j.notBefore>now())throw Error('Modifica la fecha en Planificar antes de adelantar el envío.');
+      return reversible(s,[cid],'Orden',()=>{
       lane.splice(from,1);lane.splice(dest,0,j);
       let i=0;s.jobs=s.jobs.map(x=>x.conversationId===cid?lane[i++]:x);
-      c.nextCheckAt=0;return true;
+      c.nextCheckAt=0;return true;},now());
     })).result;
   }
   async function discard(id){
@@ -135,7 +138,7 @@ export function createCoordinator({store,io}) {
   async function clear(conversationId=null){
     const state=await store.getState(),scope=state.aliases[conversationId]||conversationId;
     enterMaintenance(scope);try{
-    const {result:removed}=await change(s=>{const items=clearQueue(s,conversationId);
+    const {result:removed}=await change(s=>{delete s.undoChange;const items=clearQueue(s,conversationId);
       s.removals=(s.removals||[]).filter(r=>{
         if(scope&&(s.aliases[r.job.conversationId]||r.job.conversationId)!==scope)return true;
         items.push(r.job);return false;
@@ -172,6 +175,10 @@ export function createCoordinator({store,io}) {
       for(const c of Object.values(s.conversations))if(!id||c.id===id){
         if(hasEdits(c)){c.editPause.resume=true;c.reason=EDIT_REASON;continue;}
         if(s.jobs.some(j=>j.conversationId===c.id&&['submitting','uncertain','error','held'].includes(j.status)))continue;
+        if(c.question){
+          if(!id&&s.jobs.some(j=>j.conversationId===c.id))continue;
+          c.approvedTurn=c.question;delete c.question;
+        }
         c.paused=false;c.reason='';c.nextCheckAt=0;
       }
     });
@@ -181,7 +188,8 @@ export function createCoordinator({store,io}) {
     if(!j||!['error','held'].includes(j.status))throw Error('Un envío incierto no se reintenta automáticamente. Comprueba el chat y retíralo.');
     if(hasEdits(s.conversations[j.conversationId]))throw Error('Termina la edición antes de reintentar.');
     await tidy({...j,status:'preparing'});
-    return change(s=>{const x=find(s,id);if(!x||!['error','held'].includes(x.status))return;if(hasEdits(s.conversations[x.conversationId]))throw Error('Termina la edición antes de reintentar.');x.status='queued';x.reason='';x.attempt=null;
+    return change(s=>{const x=find(s,id);if(!x||!['error','held'].includes(x.status))return;if(hasEdits(s.conversations[x.conversationId]))throw Error('Termina la edición antes de reintentar.');
+      x.status='queued';x.reason='';x.attempt=null;
       const c=s.conversations[x.conversationId];c.paused=false;c.reason='';c.nextCheckAt=0;});
   }
   async function uploadResult(id,token,error=null){
@@ -262,13 +270,14 @@ export function createCoordinator({store,io}) {
     if(!sameConfiguration(j,snap,s.settings)){await note(j.conversationId,'El modelo o las herramientas han cambiado. No se modificarán tus controles automáticamente.');return;}
     await note(j.conversationId,'');
     const backup=await io.page(j.attempt.tabId,{cmd:'capture',conversationId:j.conversationId});
+    if(s.settings.questions&&!j.attempt.steer&&j.attempt.beforeFinal!==(backup?.finalId||null))return;
     if(!backup?.ready||mismatch(s.conversations[j.conversationId],j,backup)||j.attempt.steer&&(!backup.canSteer||backup.text))return;
     const saved=await saveBackup(j,backup);if(!saved.result)return;
-    const {result:permit}=await change(state=>{const x=find(state,j.id);if(!x||x.status!=='preparing'||x.attempt?.token!==j.attempt.token||state.paused||state.conversations[x.conversationId].paused||io.captureActive?.(x.conversationId))return null;return markSubmitting(state,j.id,now());});
+    const {result:permit}=await change(state=>{const x=find(state,j.id);if(!x||x.status!=='preparing'||x.attempt?.token!==j.attempt.token||state.paused||state.conversations[x.conversationId].paused||io.captureActive?.(x.conversationId))return null;if(x.expiresAt<=now())return null;return markSubmitting(state,j.id,now());});
     if(!permit)return;
     try{
       if(!find(await store.getState(),j.id))return;
-      const r=await io.page(j.attempt.tabId,{cmd:'localSend',account:j.account,steer:j.attempt.steer===true,conversationId:j.conversationId,localId:s.conversations[j.conversationId]?.localId,token:j.attempt.token,text:j.text,doc:j.doc,
+      const r=await io.page(j.attempt.tabId,{cmd:'localSend',expiresAt:j.expiresAt,account:j.account,steer:j.attempt.steer===true,conversationId:j.conversationId,localId:s.conversations[j.conversationId]?.localId,token:j.attempt.token,text:j.text,doc:j.doc,
         expectText:backup.text,expectDoc:backup.doc,beforeUser:j.attempt.beforeUser,expectedFiles:[],model:(s.settings.preserveModel||j.flow)?j.model:null,options:j.options||[]});
       if(!r||typeof r.clicked!=='boolean')throw Error('El navegador no confirmó el resultado del envío.');
       if(r.restored)await forgetBackup(j);
@@ -280,7 +289,7 @@ export function createCoordinator({store,io}) {
   }
   async function steer(id,tabId){
     const s=await store.getState(),item=find(s,id),c=s.conversations[item?.conversationId];
-    if(!item||!c||c.isNew||c.kind==='dot'||item.flow||item.link||item.files.length||item.run||item.recurrence||item.after||item.boundReply||item.notBefore>now()||c.waiting||io.captureActive?.(c.id))throw Error('Solo se puede redirigir una respuesta manual con el primer pendiente de texto libre.');
+    if(!item||item.expiresAt<=now()||!c||c.isNew||c.kind==='dot'||item.flow||item.link||item.files.length||item.run||item.recurrence||item.after||item.boundReply||item.notBefore>now()||c.waiting||io.captureActive?.(c.id))throw Error('Solo se puede redirigir una respuesta manual con el primer pendiente de texto libre.');
     if(running.has(c.id))throw Error('Se está comprobando la conversación. Vuelve a intentarlo.');
     running.add(c.id);
     try{
@@ -309,6 +318,7 @@ export function createCoordinator({store,io}) {
     if(!await guardVisibleEditors(j))return;
     if((!c.isNew&&snap.pathId!==c.id)||(c.isNew&&(snap.pathId||(c.localId&&snap.localId!==c.localId)))){await fail(j.id,'La pestaña cambió de conversación. No se ha enviado nada.');return;}
     if((snap.lastUser?.id||null)!==a.beforeUser){await fail(j.id,'Ha aparecido otro mensaje durante la preparación. Revisa el chat antes de reintentar.');return;}
+    if(s.settings.questions&&c.kind!=='dot'&&!a.steer&&a.beforeFinal!==(snap.finalId||null)){await fail(j.id,'Cambió la respuesta durante la preparación. Comprueba el chat.');return;}
     if(j.boundReply&&j.boundReply.final!==snap.finalId){await fail(j.id,'Cambió la respuesta enlazada. Comprueba el chat.');return;}
     const stage=a.stage||'model';
     if(stage==='model'){
@@ -368,12 +378,12 @@ export function createCoordinator({store,io}) {
         catch(e){await fail(j.id,'Protección de borrador: '+e.message);return;}}
       if(!await live(j.id,'preparing'))return;
       // Persist BEFORE the only potentially irreversible operation. A restart never repeats it.
-      const {result:permit}=await change(state=>{const x=find(state,j.id);if(!x||x.status!=='preparing'||x.attempt?.token!==a.token||state.paused||state.conversations[x.conversationId].paused||io.captureActive?.(x.conversationId))return null;return markSubmitting(state,j.id,now());});
+      const {result:permit}=await change(state=>{const x=find(state,j.id);if(!x||x.status!=='preparing'||x.attempt?.token!==a.token||state.paused||state.conversations[x.conversationId].paused||io.captureActive?.(x.conversationId))return null;if(x.expiresAt<=now())return null;return markSubmitting(state,j.id,now());});
       if(!permit)return;
       try{
         // Clearing the queue can cancel before dispatch, but cannot retract a click already dispatched.
         if(!find(await store.getState(),j.id))return;
-        const r=await io.page(a.tabId,{cmd:'send',account:j.account,conversationId:c.id,token:a.token,text:j.text,expectedFiles:j.files,beforeUser:a.beforeUser,model:(s.settings.preserveModel||j.flow)?j.model:null,options:j.options||[]});
+        const r=await io.page(a.tabId,{cmd:'send',expiresAt:j.expiresAt,account:j.account,conversationId:c.id,token:a.token,text:j.text,expectedFiles:j.files,beforeUser:a.beforeUser,model:(s.settings.preserveModel||j.flow)?j.model:null,options:j.options||[]});
         if(!r||typeof r.clicked!=='boolean')throw Error('El navegador no confirmó el resultado del clic.');
         if(!r.clicked)await mutateAttempt(j.id,x=>{if(x.status==='submitting'){x.status='preparing';x.attempt.stage='ready';delete x.attempt.clickedAt;}});
       }catch(e){await fail(j.id,'No se sabe si ChatGPT recibió el envío. No se reintentará solo. '+e.message,true);}
@@ -382,13 +392,16 @@ export function createCoordinator({store,io}) {
   async function note(cid,reason){
     const state=await store.getState();
     if(!state.conversations[cid]||state.conversations[cid].paused||state.conversations[cid].reason===reason)return;
-    await change(s=>{if(s.conversations[cid]&&!s.conversations[cid].paused)s.conversations[cid].reason=reason;});
+    await change(s=>{const c=s.conversations[cid];if(!c||c.paused||c.reason===reason)return store.NO_CHANGE;c.reason=reason;});
   }
   async function lane(cid){
     let s=await store.getState(),c=s.conversations[cid];
     if(!c)return;
     let jobs=s.jobs.filter(j=>j.conversationId===cid),h=s.helpers[cid];
     let j=jobs.find(x=>x.id===h?.jobId)||jobs.find(x=>['preparing','submitting','uncertain'].includes(x.status));
+    if(!j&&!c.waiting&&jobs[0]?.expiresAt<=now()){
+      await note(cid,'Mensaje caducado. Renueva el plazo o retíralo en Todas las colas.');return;
+    }
     if(!j&&!c.waiting&&jobs[0]?.notBefore>now())return;
     if(io.captureActive?.(cid)&&!['submitting','uncertain'].includes(j?.status))return;
     let tab=null;
@@ -502,6 +515,8 @@ export function createCoordinator({store,io}) {
       return;
     }
     if(j?.status==='preparing'){
+      if(snap.quota){await note(cid,'Cuota agotada. En espera de disponibilidad.');return;}
+      if(j.expiresAt<=now()){await fail(j.id,'El plazo venció durante la preparación. Renueva el plazo antes de enviar.');return;}
       if(s.paused||c.paused||io.captureActive?.(cid))return;
       await prep(j,snap);return;
     }
@@ -563,6 +578,7 @@ export function createCoordinator({store,io}) {
     }
     const candidate=jobs[0];
     if(maintenance||maintained.has(cid)||s.paused||c.paused||c.waiting||candidate.status!=='queued'||io.captureActive?.(cid)||io.canStart?.()===false)return;
+    if(candidate.expiresAt<=now()){await note(cid,'Mensaje caducado. Renueva el plazo o retíralo en Todas las colas.');return;}
     if(candidate.notBefore>now())return;
     if(snap.interrupted){await note(cid,'Respuesta incompleta. Revisa el último turno antes de continuar.');return;}
     if(c.guardContext&&candidate.anchor&&candidate.anchor!==snap.lastUser?.id){
@@ -616,6 +632,18 @@ export function createCoordinator({store,io}) {
     if(snap.attachments.count||snap.attachments.unsupported){await note(cid,'Se conservan los adjuntos y el contexto de tu borrador. La cola espera a que los envíes o retires.');return;}
     if(!sameConfiguration(candidate,snap,s.settings)){await note(cid,'El modelo o las herramientas cambiaron desde que se encoló el mensaje. No se modificarán tus controles automáticamente.');return;}
     if(!await live(candidate.id,'queued'))return;
+    const initialQuestions=s.settings.questions,turnKey=JSON.stringify([candidate.id,candidate.editRevision||0,snap.lastUser?.id,snap.finalId]);
+    if(s.settings.questions&&c.kind!=='dot'&&snap.lastUser?.id&&c.approvedTurn!==turnKey){
+      const answer=snap.finalId&&await io.page(tab.id,{cmd:'readReply',account:candidate.account||c.account||snap.account,conversationId:cid,beforeUser:snap.lastUser.id,finalId:snap.finalId});
+      if(!answer?.text||answer.id!==snap.finalId||asks(answer.text)){
+        await change(state=>{
+          const lane=state.conversations[cid],first=state.jobs.find(x=>x.conversationId===cid);
+          if(!lane||lane.paused||state.paused||!state.settings.questions||first?.id!==candidate.id||first.status!=='queued')return;
+          lane.paused=true;lane.question=turnKey;lane.reviewAt=now();
+          lane.reason=answer?.text?'ChatGPT parece pedir una aclaración. Revisa el chat y reanuda esta cola.':'No se pudo verificar la respuesta. Revisa el chat y reanuda esta cola.';
+        });return;
+      }
+    }
     let resolved=candidate.text,issue='',stop='',digest;
     if(candidate.link){
       const reply=await io.page(tab.id,{cmd:'readReply',account:candidate.account||c.account||snap.account,conversationId:cid,beforeUser:snap.lastUser?.id,finalId:snap.finalId});
@@ -632,7 +660,8 @@ export function createCoordinator({store,io}) {
     await change(s=>{
       const x=find(s,candidate.id);if(!x||x.status!=='queued'||s.paused||s.conversations[cid]?.paused||io.captureActive?.(cid))return;
       if(x.conversationId!==cid||s.jobs.find(k=>k.conversationId===cid)!==x||x.editRevision!==candidate.editRevision||x.notBefore>now())return;
-      if(!available(s,cid)||!readyAfter(s,x))return;
+      if(!available(s,cid)||!readyAfter(s,x)||x.expiresAt<=now()||s.settings.questions!==initialQuestions)return;
+      delete s.conversations[cid].approvedTurn;
       s.conversations[cid].reason='';
       if(stop){
         const removed=s.jobs.filter(k=>k.run?.id===x.run.id);
@@ -658,6 +687,7 @@ export function createCoordinator({store,io}) {
     if(maintenance)return;
     await retryFileCleanup();
     let s=await store.getState();
+    if(s.undoChange?.expires<=now())await change(state=>{if(state.undoChange?.expires<=now())delete state.undoChange;});
     if(s.removals?.some(r=>r.expires<=now())){
       const {result:expired}=await change(state=>{
         const cutoff=now(),items=(state.removals||[]).filter(r=>r.expires<=cutoff);
@@ -668,7 +698,8 @@ export function createCoordinator({store,io}) {
     }
     if(s.version!==4||s.helper||!s.helpers){await change(migrateState);s=await store.getState();}
     const ids=new Set([...s.jobs.map(j=>j.conversationId),...Object.keys(s.helpers),...Object.keys(s.conversations).filter(id=>s.conversations[id].waiting)]);
-    const ordered=[...ids].sort((a,b)=>(s.conversations[b]?.priority||0)-(s.conversations[a]?.priority||0));
+    const score=id=>s.conversations[id]?.rank??s.conversations[id]?.priority??0;
+    const ordered=[...ids].sort((a,b)=>score(b)-score(a));
     const work=[];
     for(const cid of ordered){
       if(running.has(cid)||maintained.has(cid))continue;

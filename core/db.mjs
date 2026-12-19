@@ -42,8 +42,13 @@ async function put(store,value,key){const db=await openDB(),tx=db.transaction(st
 export const getState=async()=>await read('meta','state')||newState();
 let serial=Promise.resolve();
 /** Never await browser/DOM operations inside this callback. */
+export function inspectState(fn){
+  const task=serial.then(async()=>fn(await getState()));
+  serial=task.catch(()=>{});return task;
+}
+export const NO_CHANGE=Symbol('unchanged');
 export function changeState(fn){
-  const task=serial.then(async()=>{const s=await getState();const result=fn(s);if(result?.then)throw Error('La transición de estado debe ser síncrona.');s.revision++;await put('meta',s,'state');return {state:s,result};});
+  const task=serial.then(async()=>{const s=await getState();const result=fn(s);if(result===NO_CHANGE)return {state:s,result:null};if(result?.then)throw Error('La transición de estado debe ser síncrona.');s.revision++;await put('meta',s,'state');return {state:s,result};});
   serial=task.catch(()=>{});return task;
 }
 export async function beginFile(meta,owner){

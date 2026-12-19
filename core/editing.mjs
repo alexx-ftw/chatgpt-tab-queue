@@ -1,3 +1,4 @@
+import {version} from './review.mjs';
 /** Transaction-only edit reservations. No browser access, timers or send side effects.
  * Pausing to edit is scoped to a conversation and never replaces a user pause.
  * Sessions are durable across worker suspension; closing the browser requires review.
@@ -71,7 +72,7 @@ export function endQueueEdit(s,p){
   if(!editable(j)||j.conversationId!==c.id)throw Error('Ese mensaje ya se está enviando o ya no está pendiente.');
   if((j.editRevision||0)!==session.revision||(typeof p.base==='string'&&j.text!==p.base))throw Error('El pendiente cambió en otra vista. Copia tu edición antes de cancelar y volver a abrirlo.');
   if(typeof p.text!=='string'||p.text.length>2000000||(!p.text.trim()&&!j.files.length))throw Error('Texto inválido.');
-  if(j.text!==p.text){j.text=p.text;j.doc=null;}
+  if(j.text!==p.text){version(j);j.text=p.text;j.doc=null;}
   j.editRevision=(j.editRevision||0)+1;revision=j.editRevision;
  }
  c.editPause.sessions=c.editPause.sessions.filter(x=>x!==session);

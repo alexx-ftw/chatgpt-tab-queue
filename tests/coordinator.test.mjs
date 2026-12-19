@@ -417,3 +417,36 @@ test('steering needs a dedicated native action and passes the steer flag through
  f.io.page=async(id,a)=>{if(['localSend','send'].includes(a.cmd))submitted.push([a.cmd,a.steer]);return page(id,a);};
  await f.c.steer(j.id,4);assert.deepEqual(submitted,[['localSend',true]]);
 });
+test('smart pause preserves go, ignores a global resume, and allows one reviewed delivery',async()=>{
+ const f=fixture(),j=f.add(A,'go'),normal=f.io.page;
+ f.s.settings.questions=true;
+ f.io.page=async(id,a)=>a.cmd==='readReply'?{id:'old-answer',text:'¿Eliges la primera o la segunda?'}:normal(id,a);
+ await steps(f);assert.ok(f.s.conversations[A].question);assert.equal(f.s.jobs[0].id,j.id);
+ await f.c.resume();await steps(f);assert.ok(f.s.conversations[A].paused);
+ await f.c.resume(A);await steps(f);
+ assert.equal(f.s.jobs.length,0);assert.equal(f.calls.filter(x=>x[2]==='localSend').length,1);
+});
+test('a different answer cannot consume a previous approval',async()=>{
+ const f=fixture();f.add(A,'go');f.s.settings.questions=true;
+ await steps(f);assert.ok(f.s.conversations[A].paused);
+ await f.c.resume(A);f.pages.get(4).finalId='changed';
+ await steps(f);assert.ok(f.s.conversations[A].paused);assert.equal(f.s.jobs.length,1);
+});
+test('verified declarative final continues normally with smart pause enabled',async()=>{
+ const f=fixture(),normal=f.io.page;f.add(A,'go');f.s.settings.questions=true;
+ f.io.page=async(id,a)=>a.cmd==='readReply'?{id:'old-answer',text:'Todo listo.'}:normal(id,a);
+ await steps(f);assert.equal(f.s.jobs.length,0);
+});
+test('expiry blocks the lane without deleting messages or touching the editor',async()=>{
+ const f=fixture();f.add().expiresAt=10000;f.add(A,'later');await steps(f);
+ assert.equal(f.s.jobs.length,2);assert.match(f.s.conversations[A].reason,/caducado/);assert.equal(f.calls.length,0);
+});
+test('urgent chat starts first at a concurrency limit of one',async()=>{
+ const f=fixture();f.add(A);f.add(B);f.s.settings.parallel=1;f.s.conversations[B].rank=2;await steps(f);
+ assert.equal(f.s.jobs.length,1);assert.equal(f.s.jobs[0].conversationId,A);
+});
+test('a visible quota warning blocks dispatch and clearing it permits a single send',async()=>{
+ const f=fixture();f.add();const p=f.pages.get(4);p.quota=true;
+ await steps(f);assert.equal(f.s.jobs[0].status,'queued');
+ p.quota=false;await steps(f);assert.equal(f.calls.filter(x=>x[2]==='localSend').length,1);
+});

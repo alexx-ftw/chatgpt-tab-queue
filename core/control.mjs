@@ -11,7 +11,7 @@ export function mergePlan(s,ids,hybrid){
  const blocks=[],lane=s.jobs.filter(j=>j.conversationId===cid);
  const key=j=>JSON.stringify([j.model,j.options,j.anchor,j.account,j.notBefore||0]);
  for(const j of rows){
-  const barrier=j.contextConflict||(j.doc&&!plain(j.doc))||j.flow||j.chainId||j.recurrence||j.run||j.link||j.after||j.boundReply||j.files.length||j.notBefore>Date.now()||
+  const barrier=j.expiresAt||j.contextConflict||(j.doc&&!plain(j.doc))||j.flow||j.chainId||j.recurrence||j.run||j.link||j.after||j.boundReply||j.files.length||j.notBefore>Date.now()||
    s.jobs.some(x=>x.link?.previous===j.id)||/^(contin[uú]a|go|después|cuando termines|si |luego|a partir de|usando (?:el |la )?resultado|then |if |continue\b)/i.test(j.text.trim())||/\{\{respuesta\}\}|respuesta anterior|previous (reply|response)/i.test(j.text);
   const last=blocks.at(-1),prev=last?.rows.at(-1);
   if(!barrier&&prev&&!last.barrier&&key(j)===key(prev)&&lane.indexOf(prev)+1===lane.indexOf(j))last.rows.push(j);
@@ -53,6 +53,7 @@ export function profile(s,p){
  if(p.action!=='profile')throw Error('Acción desconocida.');
  c.project=String(p.project||'').trim().slice(0,100);
  c.defaults={engine:String(p.engine||'').trim().slice(0,150),effort:String(p.effort||'').trim().slice(0,40)};
+ if([-1,0,1,2].includes(p.rank)){c.rank=p.rank;c.priority=Number(p.rank>0);}
  c.guardContext=!!p.guardContext;c.strictAccount=!!p.strictAccount;
 }
 export function logChanges(s,prior,now){

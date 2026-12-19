@@ -36,15 +36,16 @@
   function render(){
     if(!state)return;
     $('new-plan').disabled=false;
-    for(const k of ['minimal','notifications','unattended','monitor','recovery','archive','compact','floating','badges','duplicates'])$(k).checked=!!state.settings[k];
+    for(const k of ['questions','contradictions','minimal','notifications','unattended','monitor','recovery','archive','compact','floating','badges','duplicates'])$(k).checked=!!state.settings[k];
     const count=state.jobs.length,totalGroups=new Set(state.jobs.map(j=>j.conversationId)).size;
     const shortcut=state.settings.shortcut||'Tab';
+    if(![...$('shortcut').options].some(o=>o.value===shortcut))$('shortcut').add(new Option(shortcut,shortcut));
     if(document.activeElement!==$('shortcut'))$('shortcut').value=shortcut;
     for(const k of document.querySelectorAll('.current-key'))V.text(k,shortcut);
     if(!$('activity').hidden)renderActivity();
     V.text($('summary'),`${count} mensaje${count===1?'':'s'} pendiente${count===1?'':'s'} · ${totalGroups} conversación${totalGroups===1?'':'es'}${state.paused?' · En pausa':''}`);
     V.text($('pause'),state.paused?'Reanudar todo':'Pausar todo');$('pause').disabled=!count&&!state.paused&&!Object.values(state.conversations).some(c=>c.waiting?.chain);$('clear').disabled=!count;$('preserve').checked=state.settings.preserveModel;
-    V.text($('count-all'),count);V.text($('count-paused'),state.jobs.filter(j=>state.paused||state.conversations[j.conversationId]?.paused).length);V.text($('count-review'),state.jobs.filter(j=>['held','error','uncertain'].includes(j.status)).length);
+    V.text($('count-all'),count);V.text($('count-paused'),state.jobs.filter(j=>state.paused||state.conversations[j.conversationId]?.paused).length);V.text($('count-review'),state.jobs.filter(j=>(['held','error','uncertain'].includes(j.status)||j.expiresAt<=Date.now()||j.conflict||state.conversations[j.conversationId]?.question)).length);
     for(const b of document.querySelectorAll('[data-filter]'))b.setAttribute('aria-pressed',String(b.dataset.filter===mode));
     $('search-clear').hidden=!$('search').value;
     const keep=new Set([...views.values()].flatMap(v=>[...v.list.editingIds]));
@@ -57,6 +58,10 @@
       v.node.dataset.tone=g.all.some(j=>V.phase(j).attention)?'review':state.paused||c.paused?'paused':'active';
       V.text(v.title,(c.project?c.project+' · ':'')+(c.title||'Conversación'));
       const filtered=g.jobs.length!==g.all.length;
+      if(!v.progress){v.progress=document.createElement('progress');v.progress.setAttribute('aria-label','Progreso de la cola');v.title.parentElement.append(v.progress);}
+      const remaining=g.all.length+Number(!!c.waiting);
+      v.progress.max=Math.max(v.progress.max,remaining);v.progress.value=v.progress.max-remaining;
+      v.progress.hidden=v.progress.max<2;
       V.text(v.sub,`${filtered?`${g.jobs.length} de ${g.all.length}`:g.all.length} pendiente${g.all.length===1?'':'s'} · ${V.queueStatus(c,g.all,{paused:state.paused})}`);
       const samples=(c.responseTimes||[]).filter(n=>n>0&&n<86400000).sort((a,b)=>a-b);
       if(samples.length>=3&&!c.paused&&!state.paused&&g.all.every(j=>j.status==='queued'&&!j.link&&!j.notBefore)){
@@ -68,7 +73,24 @@
       v.clear.disabled=!g.all.length;
       const note=v.pause.disabled?'Cola en pausa. Revisa los mensajes marcados para continuar.':g.all.some(j=>j.reason===c.reason)?'':c.reason;
       V.text(v.note,note||'');v.note.hidden=!note;
-      const positions=new Map(g.all.map((j,i)=>[j.id,i]));v.list.update(g.jobs,{waitReason:note||(c.waiting?'Respuesta en curso':''),all:g.all,filtered,paused:state.paused||c.paused,positions});nodes.push(v.node);
+      const positions=new Map(g.all.map((j,i)=>[j.id,i]));const compact=count>120&&groups.length>5&&!$('search').value&&mode==='all'&&!v.expanded&&!v.list.editing;
+      const perPage=compact?1:40,totalPages=Math.ceil(g.jobs.length/perPage);
+      if(!v.nav){
+       v.nav=V.el('div',undefined,'page-nav');v.node.append(v.nav);
+       v.back=V.el('button','Anterior');v.forward=V.el('button','Siguiente');v.pageLabel=V.el('span');
+       v.expand=V.el('button','Ver pendientes');v.expand.onclick=()=>{v.expanded=true;v.page=0;render();};
+       v.nav.append(v.back,v.pageLabel,v.forward,v.expand);
+       v.back.onclick=()=>{v.page--;render();v.head.scrollIntoView();};
+       v.forward.onclick=()=>{v.page++;render();v.head.scrollIntoView();};
+      }
+      const query=mode+'|'+$('search').value;
+      v.page=Math.max(0,Math.min(v.query===query?v.page:0,totalPages-1));v.query=query;
+      v.expand.hidden=!compact;v.back.hidden=v.pageLabel.hidden=v.forward.hidden=compact;
+      if(compact)V.text(v.expand,'Ver los '+g.jobs.length+' pendientes');
+      v.nav.hidden=totalPages<=1;v.back.disabled=!v.page||v.list.editing;v.forward.disabled=v.page+1>=totalPages||v.list.editing;
+      V.text(v.pageLabel,(v.page+1)+' / '+totalPages);
+      const slice=g.jobs.filter((j,i)=>Math.floor(i/perPage)===v.page||keep.has(j.id));
+      v.list.update(slice,{waitReason:note||(c.waiting?'Respuesta en curso':''),all:g.all,filtered,paused:state.paused||c.paused,positions});nodes.push(v.node);
     }
     // Keep filtered groups cached without touching their row identity. Their data
     // is reconciled against durable state again before they are shown.
@@ -78,7 +100,7 @@
       const waiting=Object.values(state.conversations).filter(c=>c.waiting).length;
       V.text(emptyText,filtered?'Prueba otra búsqueda o cambia el filtro. Tus mensajes siguen en la cola.':waiting?`${waiting} respuesta${waiting===1?' sigue':'s siguen'} en curso o pendiente de comprobar. No quedan mensajes en cola.`:'Escribe en ChatGPT y pulsa Tab para guardar tu siguiente mensaje.');reset.hidden=!filtered;nodes.push(empty);
     }
-    V.sync($('queues'),nodes);CQActions(state,refresh,report);CQMore(state,refresh,report);CQCommands(state);renderBackups();
+    V.sync($('queues'),nodes);CQActions(state,refresh,report);CQMore(state,refresh,report);CQReview(state,refresh,report);CQCommands(state);renderBackups();
     if(state.reason&&$('notice-wrap').hidden)notice(state.reason);
   }
   function renderBackups(){
@@ -138,7 +160,7 @@
     const result=await rpc('COMPATIBILITY');
     V.text($('compat-result'),result.length?result.map((r,i)=>(i+1)+'. '+r).join('\n'):'Abre ChatGPT para comprobar el editor.');
   });
-  for(const key of ['minimal','notifications','unattended','monitor','recovery','archive','compact','floating','badges','duplicates'])$(key).onchange=async()=>{
+  for(const key of ['questions','contradictions','minimal','notifications','unattended','monitor','recovery','archive','compact','floating','badges','duplicates'])$(key).onchange=async()=>{
     const checked=$(key).checked;
     try{
       if(key==='notifications'&&checked&&!await chrome.permissions.request({permissions:['notifications']}))throw Error('Permiso de notificaciones no concedido.');
@@ -150,7 +172,8 @@
     }catch(e){report(e);$(key).checked=!checked;}
   };
   $('preserve').addEventListener('change',()=>rpc('SETTINGS',{preserveModel:$('preserve').checked}).catch(e=>{report(e);load();}));
-  async function updateInfo(){const i=await rpc('UPDATE_INFO');V.text($('version'),'v'+i.version);V.text($('update-status'),i.pending?`Versión ${i.pending} descargada. Se aplicará cuando termine el envío o la edición.`:updateMessage||'El navegador gestiona las actualizaciones del paquete firmado.');}
+  async function updateInfo(){const i=await rpc('UPDATE_INFO');V.text($('version'),'v'+i.version);V.text($('update-status'),i.pending?`Versión ${i.pending} descargada. Se aplicará cuando termine el envío o la edición.`:updateMessage||'El navegador gestiona las actualizaciones del paquete firmado.');
+   if(i.last)V.text($('update-status'),$('update-status').textContent+' · Última consulta manual '+new Date(i.last.at).toLocaleString()+' · '+({throttled:'Limitada por el navegador',no_update:'Sin novedades',update_available:'Disponible '+i.last.version}[i.last.status]||i.last.status));}
   $('check-update').addEventListener('click',()=>runButton($('check-update'),async()=>{const r=await rpc('CHECK_UPDATE');updateMessage=r.status==='update_available'?'Actualización descargada. Se aplicará cuando sea seguro.':r.status==='throttled'?'El navegador ya lo ha comprobado recientemente. Espera antes de volver a intentarlo.':'No hay una versión nueva disponible.';await updateInfo();}));
   chrome.runtime.onMessage.addListener(m=>{if(m?.channel==='cq2'&&m.type==='STATE_CHANGED')load();});
   load();updateInfo().catch(report);setInterval(()=>{load();activity();},5000);

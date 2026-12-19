@@ -24,7 +24,7 @@ globalThis.CQPage = function CQPage(args) {
     const setTimeout = pageWorld.setTimeout.bind(pageWorld), clearTimeout = pageWorld.clearTimeout.bind(pageWorld);
     const queueMicrotask = (pageWorld.queueMicrotask || rootWorld.queueMicrotask).bind(pageWorld);
   args=args||{};
-  const FORM='form[data-chatgpt-composer],form[data-thread-find-composer][data-composer-placement="thread"],form[data-type="unified-composer"],[data-role="composer"]';
+  const FORM='form[data-chatgpt-composer],form[data-testid="composer"],form[data-thread-find-composer][data-composer-placement="thread"],form[data-type="unified-composer"],[data-role="composer"]';
   const dotKey=location.pathname.match(/^\/dots\/([a-f0-9-]{20,64}~[a-f0-9-]{20,64})\/?$/i)?.[1]||null;
   const EDITOR='[data-composer-markdown][contenteditable="true"],#prompt-textarea[contenteditable="true"],textarea#prompt-textarea,.ProseMirror[contenteditable="true"][role="textbox"],[data-testid="prompt-textarea"][contenteditable="true"][role="textbox"]';
   const STOP=/^(stop|stop generating|stop response|detener|detener generación|detener respuesta|parar)$/i;
@@ -847,7 +847,7 @@ globalThis.CQPage = function CQPage(args) {
         reason='';
         if((args.steer?current.canSteer:current.state==='idle'&&current.sendEnabled)&&!current.blocked){
           attempted=true;
-          const r=CQPage({cmd:'send',account:args.account,steer:args.steer,model:args.model,options:args.options,conversationId:current.pathId||undefined,token:g.token,text:args.text,expectedFiles:[],beforeUser:g.beforeUser,rpcDeadline:args.rpcDeadline});
+          const r=CQPage({cmd:'send',expiresAt:args.expiresAt,account:args.account,steer:args.steer,model:args.model,options:args.options,conversationId:current.pathId||undefined,token:g.token,text:args.text,expectedFiles:[],beforeUser:g.beforeUser,rpcDeadline:args.rpcDeadline});
           attempted=r.clicked;
           if(r.clicked){clicked=true;g.clicked=true;break;}
         }
@@ -1014,6 +1014,7 @@ globalThis.CQPage = function CQPage(args) {
       if(args.model)for(const k of ['engine','effort'])if(args.model[k]&&args.model[k]!==model[k])return {clicked:false,snapshot};
       if(args.options){const names=x=>(x||[]).map(o=>words(o.label)).sort();if(JSON.stringify(names(args.options))!==JSON.stringify(names(options)))return {clicked:false,snapshot};}
       if((args.steer?!canSteer:state!=='idle'||!send||!enabled(send))||blocked||at.loading||clean(snapshot.text)!==clean(args.text)||!matchesFiles(args.expectedFiles||[]))return {clicked:false,snapshot};
+      if(args.expiresAt<=Date.now())return {clicked:false,snapshot};
       // This is the only Send click in the entire extension.
       if(lease&&args.token===lease.token)lease.clicked=true;
       if(args.steer)steering[0].click();else send.click();return {clicked:true};

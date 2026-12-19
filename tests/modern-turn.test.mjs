@@ -54,3 +54,8 @@ test('explicit truncation applies only to the latest turn',()=>{
  assert.equal(page(cut).page().interrupted,true);
  assert.equal(page(cut+turn(prompt('two','new')+final('ok'))).page().interrupted,false);
 });
+test('alternate composer marker requires a unique visible form',()=>{
+ const form='<form data-testid="composer"><textarea id="prompt-textarea"></textarea><button aria-label="Start Voice"></button></form>';
+ const inspect=body=>dom('<html><body><main>'+body+'</main></body></html>').page();
+ assert.equal(inspect(form).ready,true);assert.equal(inspect(form+form).ready,false);
+});
