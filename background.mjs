@@ -16,7 +16,7 @@ const surfaces=createSurfaceIO({api:chrome,page:topPage,frameFunc:globalThis.CQF
 const {page,listTabs}=surfaces;
 async function publicState(tabId){
  const s=await store.getState(),helpers=s.helpers||{};
- return {...s,conversations:Object.fromEntries(Object.entries(s.conversations).map(([id,{editPause,editReceipts,...c}])=>[id,{...c,editing:editPause?.sessions.length||0,editResume:editPause?editPause.resume!==false:null}])),jobs:s.jobs.map(({doc,attempt,...j})=>({...j,text:j.text.slice(0,40000),truncated:j.text.length>40000,attempt:attempt?{stage:attempt.stage}:null})),
+ return {...s,removals:undefined,conversations:Object.fromEntries(Object.entries(s.conversations).map(([id,{editPause,editReceipts,...c}])=>[id,{...c,editing:editPause?.sessions.length||0,editResume:editPause?editPause.resume!==false:null}])),jobs:s.jobs.map(({doc,attempt,...j})=>({...j,text:j.text.slice(0,40000),truncated:j.text.length>40000,attempt:attempt?{stage:attempt.stage}:null})),
    helpers:Object.fromEntries(Object.entries(helpers).map(([cid,h])=>[cid,{tabId:h.tabId,conversationId:cid}])),helper:null,
    draftBackups:Object.fromEntries(Object.entries(s.draftBackups||{}).map(([token,d])=>[token,{token,conversationId:d.conversationId,createdAt:d.createdAt,active:s.jobs.some(j=>j.attempt?.token===token&&['preparing','submitting'].includes(j.status))}])),
    isHelper:false};
@@ -111,7 +111,7 @@ async function handle(m,sender){
   case 'FILE_FINISH':return store.finishFile(m.id,who.owner);
   case 'FILE_DELETE':{
    const f=await store.getFile(m.id),s=await store.getState();if(!f)return true;
-   if((f.owner!==who.owner&&!who.ui)||s.jobs.some(j=>j.files.some(x=>x.id===m.id)))throw Error('Ese archivo pertenece a un mensaje pendiente.');
+   if((f.owner!==who.owner&&!who.ui)||[...s.jobs,...(s.removals||[]).map(r=>r.job)].some(j=>j.files.some(x=>x.id===m.id)))throw Error('Ese archivo pertenece a un mensaje pendiente.');
    await store.deleteFile(m.id);return true;
   }
   case 'FILE_READ':{
@@ -126,6 +126,25 @@ async function handle(m,sender){
   }
   case 'CLEAR_ALL':return coordinator.clear();
   case 'CLEAR_CHAT':return coordinator.clear(m.conversationId);
+  case 'MOVE_JOB':await coordinator.move(m.id,m.to,m.priority===true);schedule();return true;
+  case 'DISCARD_JOB':return coordinator.discard(m.id);
+  case 'UNDO_JOB':await coordinator.undo(m.id);schedule();return true;
+  case 'IMAGE_PREVIEW':{
+   const s=await store.getState(),file=s.jobs.find(j=>j.id===m.id)?.files.find(f=>f.id===m.fileId);
+   if(!file||!/^image\/(png|jpeg|gif|webp|avif)$/i.test(file.type)||file.size>12*1024*1024)throw Error('Vista previa no disponible para esta imagen.');
+   const chunks=[];let total=0;
+   for(let i=0;total<file.size&&i<80;i++){
+    const bytes=await store.readPart(file.id,i);if(!bytes||total+bytes.byteLength>file.size)break;
+    total+=bytes.byteLength;chunks.push(new Uint8Array(bytes));
+   }
+   if(!total||total!==file.size)throw Error('Imagen incompleta.');
+   const bitmap=await createImageBitmap(new Blob(chunks,{type:file.type}),{resizeWidth:240,resizeQuality:'medium'});
+   try{
+    const w=Math.min(240,Math.max(1,Math.round(240*bitmap.width/bitmap.height))),h=Math.min(240,bitmap.height);
+    const canvas=new OffscreenCanvas(w,h);canvas.getContext('2d').drawImage(bitmap,0,0,w,h);
+    return 'data:image/png;base64,'+base64(await (await canvas.convertToBlob()).arrayBuffer());
+   }finally{bitmap.close();}
+  }
   case 'REMOVE':return coordinator.remove(m.id);
   case 'CONFIRM_DELIVERED':{const result=await coordinator.confirmDelivered(m.id);schedule();return result;}
   case 'PAUSE':return coordinator.pause(m.conversationId||null);
@@ -142,7 +161,12 @@ async function handle(m,sender){
   case 'EDIT_ACK':return coordinator.ackEdit({id:m.id,token:m.token,owner:who.ui?uiEditOwner(sender):who.owner});
   case 'EDIT_END':{const result=await coordinator.endEdit({id:m.id,token:m.token,owner:who.ui?uiEditOwner(sender):who.owner,save:m.save===true,base:m.base,text:m.text});schedule();return result;}
   case 'EDIT':return coordinator.change(s=>{const j=s.jobs.find(j=>j.id===m.id);if(!j||!['queued','held','error'].includes(j.status))throw Error('Ese mensaje ya se está enviando.');if(typeof m.text!=='string'||m.text.length>2000000||(!m.text.trim()&&!j.files.length))throw Error('Texto inválido.');j.text=m.text;j.doc=null;j.editRevision=(j.editRevision||0)+1;});
-  case 'SETTINGS':return coordinator.change(s=>{if(typeof m.preserveModel==='boolean')s.settings.preserveModel=m.preserveModel;});
+  case 'SETTINGS':return coordinator.change(s=>{if(m.shortcut!==undefined){
+    if(!who.ui||!['Tab','Alt+Enter','Ctrl+Shift+Enter'].includes(m.shortcut))throw Error('Atajo no válido.');
+    s.settings.shortcut=m.shortcut;
+   }
+   if(m.folded!==undefined&&typeof m.folded==='boolean')s.settings.folded=m.folded;
+   if(typeof m.preserveModel==='boolean')s.settings.preserveModel=m.preserveModel;});
   case 'OPEN_MANAGER':await chrome.tabs.create({url:chrome.runtime.getURL('ui/manager.html')});return true;
   case 'OPEN_CHAT':{const s=await store.getState(),id=s.aliases[m.conversationId]||m.conversationId,c=s.conversations[id];if(!c)throw Error('Conversación no encontrada.');await chrome.tabs.create({url:c.url});return true;}
   case 'MANUAL_STOP':{

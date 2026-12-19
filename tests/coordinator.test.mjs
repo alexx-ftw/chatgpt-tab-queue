@@ -239,3 +239,36 @@ test('annotation capture beginning during preparation blocks the send permit',as
  await steps(f,8);assert.equal(f.s.jobs[0].status,'preparing');assert.ok(!f.calls.some(c=>c[0]==='page'&&['send','localSend'].includes(c[2])));
  active=false;await steps(f,12);assert.equal(f.s.jobs.length,0);assert.equal(f.calls.filter(c=>c[0]==='page'&&['send','localSend'].includes(c[2])).length,1);
 });
+
+test('priority and movement are isolated to the selected conversation',async()=>{
+ const f=fixture(),a=f.add(A,'one'),b=f.add(B),d=f.add(A,'two');
+ await f.c.move(d.id,null,true);
+ assert.deepEqual(f.s.jobs.map(j=>j.id),[d.id,b.id,a.id]);
+ await assert.rejects(f.c.move(d.id,b.id));
+ await f.c.move(d.id,a.id);assert.equal(f.s.jobs[0].id,a.id);
+ await f.c.pause(A);await assert.rejects(f.c.move(d.id,null,true));
+ await f.c.move(d.id,a.id);assert.equal(f.s.conversations[A].paused,true);
+});
+test('move and discard cannot bypass an active send or review',async()=>{
+ const f=fixture(),a=f.add(),b=f.add();
+ markPreparing(f.s,a.id,4,{},10);
+ await assert.rejects(f.c.move(b.id,null,true));await assert.rejects(f.c.discard(a.id));
+ await f.c.change(s=>{s.jobs[0].status='uncertain';});
+ await assert.rejects(f.c.move(b.id,a.id));
+ assert.equal(f.s.failures.length,1);assert.equal('text' in f.s.failures[0],false);
+});
+test('undo survives coordinator recreation and preserves attachment references',async()=>{
+ const f=fixture(),a=f.add(A,'one',[{id:'p',name:'test.png',size:10}]);f.add(A,'two');
+ f.files.set('p',{});await f.c.discard(a.id);assert.equal(f.s.jobs.length,1);
+ const next=createCoordinator({store:f.store,io:f.io});await next.undo(a.id);
+ assert.equal(f.s.jobs[0].id,a.id);assert.equal(f.s.jobs[0].files[0].id,'p');assert.ok(f.files.has('p'));
+ await assert.rejects(next.undo(a.id));
+});
+test('expiry and explicit clear release undo files without resurrection',async()=>{
+ const f=fixture();await f.c.pause();
+ for(const id of ['one','two']){
+  const j=f.add(A,id,[{id,name:id,size:10}]);f.files.set(id,{});await f.c.discard(j.id);
+  if(id==='one'){for(let i=0;i<8;i++)f.advance();await f.c.tick();}else await f.c.clear(A);
+  assert.equal(f.files.has(id),false);await assert.rejects(f.c.undo(j.id));
+ }
+});

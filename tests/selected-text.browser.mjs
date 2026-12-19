@@ -96,6 +96,17 @@ async function selected(s,texts,request='Compare these options'){
  await draft(s,esc(request));await s.page.evaluate(ss=>ss.forEach(t=>window.addSelected(t)),texts);await s.editor.focus();
 }
 try{
+ for(const shortcut of ['Alt+Enter','Ctrl+Shift+Enter'])await run('custom shortcut '+shortcut+' queues once and restores folded preference',async s=>{
+  await s.iso('__state.settings.shortcut='+JSON.stringify(shortcut)+';__state.settings.folded=true;__emit()');
+  await s.page.waitForTimeout(300);
+  await draft(s,'Saved draft');
+  await s.editor.press('Tab');
+  assert.equal(await s.iso('__state.jobs.length'),0);
+  await s.editor.press(shortcut.replace('Ctrl','Control'));await s.page.waitForTimeout(750);
+  assert.deepEqual(await s.iso('__state.jobs.map(j=>j.text)'),['Saved draft']);
+  assert.equal(await s.page.evaluate('sent.length'),0);
+  assert.equal(await s.page.locator('#cq2-panel .list').isVisible(),false);
+ });
  await run('native suggestion accepts first Tab and queues only the accepted draft on second Tab',async s=>{
   await s.editor.evaluate(el=>{
    el.innerHTML='<p data-empty-paragraph="true"></p>';el.firstChild.innerHTML='<span class="select-none ProseMirror-widget" data-cumberbatch="" inert aria-hidden="true" contenteditable="false"><span class="cumberbatch-content"><p><span>Suggested prompt</span></p></span><span contenteditable="false">Press Tab to accept</span></span><img class="ProseMirror-separator" alt=""><br class="ProseMirror-trailingBreak">';

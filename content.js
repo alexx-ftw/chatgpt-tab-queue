@@ -64,7 +64,11 @@
     .bar button{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:30px;height:30px;color:inherit;background:transparent;border:0;border-radius:9px;padding:6px;cursor:pointer}
     .bar button:hover{background:var(--q-hover);color:var(--q-fg)}.bar button:focus-visible{outline:2px solid var(--q-fg);outline-offset:2px}.bar button:disabled{opacity:.4;cursor:default}
     .list{max-height:min(35vh,340px);overflow:auto;scrollbar-width:thin;scrollbar-color:var(--q-line) transparent;overscroll-behavior:contain}.queue-notice{font-size:11px;color:var(--q-muted);padding:5px 0;white-space:pre-wrap;overflow-wrap:anywhere}
-    .panel .cq-job{padding:9px 0}.panel .cq-text{font-size:13px;line-height:1.55}
+    @media(prefers-reduced-motion:no-preference){
+     .status[data-working=true][data-tone=active]::before{animation:cq-pulse 1.6s ease-in-out infinite}
+     @keyframes cq-pulse{50%{box-shadow:0 0 0 4px color-mix(in srgb,currentColor 10%,transparent);opacity:.55}}
+    }
+    .panel .cq-job{padding:6px 0}.panel .cq-meta{margin-top:2px}.panel .cq-files{margin-top:4px}.panel .cq-text{font-size:13px;line-height:1.55}
     .panel{border:1px solid var(--q-line);border-radius:17px;margin-bottom:8px;padding:5px 12px;container-type:inline-size;background:var(--q-bg);--q-warning:light-dark(#94500b,#ffc478)}
     .bar{padding:0;gap:3px}.status{color:var(--q-fg);font-weight:550;overflow-wrap:anywhere}
     .status::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:light-dark(#077c70,#55d4be);margin-right:8px;vertical-align:1px}
@@ -84,16 +88,22 @@
     if(confirm(`¿Vaciar toda la cola? Se eliminarán ${n} pendientes de todas las conversaciones y sus archivos locales. No se detiene la respuesta en curso.`)){await rpc('CLEAR_ALL');for(const d of uiDrafts.values())d.clear();jobList?.discardEdits();await refresh();}
    },'trash');
    const all=iconButton('Todas las colas',()=>rpc('OPEN_MANAGER'),'open');
-   const fold=iconButton('Plegar cola',()=>{
-    const collapsed=!list.hidden;
-    if(collapsed&&jobList.editing){notify('Guarda o cancela la edición antes de plegar la cola.');return;}
+   function applyFold(collapsed){
     list.hidden=collapsed;noticeNode.hidden=collapsed||!noticeNode.textContent;
     fold.title=collapsed?'Desplegar cola':'Plegar cola';
     fold.setAttribute('aria-label',fold.title);fold.setAttribute('aria-expanded',String(!collapsed));
     setIcon(fold,collapsed?'unfold':'fold');
+   }
+   const fold=iconButton('Plegar cola',async()=>{
+    const collapsed=!list.hidden;
+    if(collapsed&&jobList.editing){notify('Guarda o cancela la edición antes de plegar la cola.');return;}
+    applyFold(collapsed);
+    try{await rpc('SETTINGS',{folded:collapsed});}
+    catch(e){applyFold(!collapsed);throw e;}
    },'fold');
    fold.setAttribute('aria-expanded','true');fold.setAttribute('aria-controls','cq-items');
    bar.append(fold,statusNode,pauseButton,all,clearButton);list=element('div',undefined,'list');list.id='cq-items';noticeNode=element('div','','queue-notice');noticeNode.hidden=true;panel.append(bar,list,noticeNode);shadow.append(style,V.style(),panel);
+   if(state?.settings?.folded&&!uiDrafts.get(cid)?.size)applyFold(true);
    if(!uiDrafts.has(cid))uiDrafts.set(cid,new Map());
    jobList=V.createJobList(list,{rpc,notify,refresh,compact:true,drafts:uiDrafts.get(cid),isAlive:()=>!disposed});
   }
@@ -109,6 +119,7 @@
   if(state.isHelper||(!jobs.length&&!hasEdit)){unmount();return;}
   if(!document.body||!mount(cid))return;
   const V=globalThis.CQView,paused=state.paused||c?.paused;
+  statusNode.dataset.working=String(snap.state==='busy'||!!c?.waiting);
   statusNode.dataset.tone=jobs.some(j=>['held','uncertain','error'].includes(j.status))?'review':paused?'paused':'active';
   V.text(statusNode,jobs.length?`${jobs.length} en cola · ${V.queueStatus(c,jobs,{paused:state.paused,busy:snap.state==='busy'})}`:'Edición sin guardar');
   const pause=V.pauseAction(c,state.paused,true);
@@ -198,13 +209,18 @@
   return globalThis.CQPage({cmd:'uiAnchor'}).tabBlocked;
  }
  listen(document,'keydown',e=>{
-  if(e.key==='Tab'&&capturedTab&&e.repeat){e.preventDefault();e.stopImmediatePropagation();return;}
-  if(e.defaultPrevented||e.key!=='Tab'||e.shiftKey||e.ctrlKey||e.altKey||e.metaKey||e.isComposing||composing||state?.isHelper)return;
+  const shortcut=state?.settings?.shortcut||'Tab';
+  const matches=shortcut==='Alt+Enter'?e.key==='Enter'&&e.altKey&&!e.ctrlKey&&!e.shiftKey:
+   shortcut==='Ctrl+Shift+Enter'?e.key==='Enter'&&e.ctrlKey&&e.shiftKey&&!e.altKey:
+   e.key==='Tab'&&!e.shiftKey&&!e.ctrlKey&&!e.altKey;
+  if(!matches||e.metaKey||e.defaultPrevented||e.isComposing||composing||state?.isHelper)return;
+  if(capturedTab&&e.repeat){e.preventDefault();e.stopImmediatePropagation();return;}
   const editor=e.target?.closest?.(EDITOR),anchor=globalThis.CQPage({cmd:'uiAnchor'});if(!editor||!anchor?.form||anchor.editor!==editor||editor.closest('[data-cq-reservation]')||nativeTabContext(editor))return;
   const suggestion=editor.querySelector('.ProseMirror-widget[data-cumberbatch][contenteditable="false"] > .cumberbatch-content');
   const previous=pendingSuggestion;
   if(!e.repeat)pendingSuggestion=null;
   if(suggestion){
+   if(e.key!=='Tab'){e.preventDefault();e.stopImmediatePropagation();notify('Acepta primero la sugerencia con Tab.');return;}
    if(e.repeat||saving||!e.isTrusted||document.querySelector('[data-cq-reservation]'))return;
    const text=suggestionText(editor,suggestion),before=inspect(),id=target(before).id;
    if(!text||!before.ready||before.attachments.count||before.oldUserscript)return;
@@ -231,7 +247,7 @@
   if(snap.attachments.annotationError&&!snap.attachments.annotationCaptureAvailable){if(!e.repeat)notify(snap.attachments.annotationError);return;}
   e.preventDefault();e.stopImmediatePropagation();capturedTab=true;if(!e.repeat)enqueue(snap);
  },true);
- listen(document,'keyup',e=>{if(e.key==='Tab')capturedTab=false;},true);
+ listen(document,'keyup',e=>{if(e.key==='Tab'||e.key==='Enter')capturedTab=false;},true);
  listen(window,'blur',()=>{capturedTab=false;pendingSuggestion=null;});
  listen(document,'input',e=>{if(pendingSuggestion?.editor===e.target)pendingSuggestion=null;},true);
  listen(document,'compositionstart',()=>{composing=true;},true);

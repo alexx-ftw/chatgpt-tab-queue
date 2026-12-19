@@ -34,3 +34,11 @@ button,.button-link{font:13px/1.35 var(--q-font);display:inline-flex;align-items
 .conversation-controls button[data-icon=play]{color:var(--accent);background:var(--tint)}
 .conversation-controls button[data-icon=trash]:hover{color:var(--danger)}
 @media(max-width:440px){.filters{gap:1px}.filters button{padding-inline:4px}.app-header{padding-bottom:22px}}
+#activity-list{margin:12px 0 0;padding:0;max-height:42vh;overflow:auto}
+#activity-list li{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;padding:10px 0;border-top:1px solid var(--line);font-size:13px}
+#activity-list strong{font-weight:550;color:var(--warning);min-width:106px}
+#activity-list [data-status=sent] strong{color:var(--accent)}
+#activity-list span{overflow-wrap:anywhere;flex:1;min-width:120px}
+#activity-list time{color:var(--muted);font-size:12px}
+#shortcut{padding:8px 12px;border:1px solid var(--line);background:var(--soft);color:var(--fg);border-radius:9px}
+.global-controls{max-width:100%}

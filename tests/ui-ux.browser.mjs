@@ -19,6 +19,10 @@ async function setup(mode='manager',options={}){
    case 'EDIT_BEGIN':{const j=__state.jobs.find(j=>j.id===m.id),c=__state.conversations[j.conversationId];window.__edits??=new Map();__edits.set(m.token,{id:j.id,resume:!c.paused});c.paused=true;c.editing=(c.editing||0)+1;value={token:m.token,job:structuredClone(j)};__changed();break;}
    case 'EDIT_END':{const e=window.__edits?.get(m.token),j=__state.jobs.find(j=>j.id===m.id);if(e){const c=__state.conversations[j?.conversationId||'11111111-1111-4111-8111-111111111111'];if(m.save){if(!j||!m.text.trim())return {ok:false,error:'Texto inválido.'};j.text=m.text;}c.editing--;if(e.resume&&!c.editing)c.paused=false;__edits.delete(m.token);value={paused:c.paused,editing:!!c.editing};__changed();}break;}
    case 'EDIT':{const j=__state.jobs.find(j=>j.id===m.id);if(!j||!['queued','held','error'].includes(j.status))return {ok:false,error:'El mensaje ya no se puede editar.'};if(!m.text.trim()&&!j.files.length)return {ok:false,error:'Texto inválido.'};j.text=m.text;__changed();break;}
+   case 'MOVE_JOB':{const i=__state.jobs.findIndex(j=>j.id===m.id),k=m.priority?0:__state.jobs.findIndex(j=>j.id===m.to);__state.jobs.splice(k,0,...__state.jobs.splice(i,1));__changed();break;}
+   case 'DISCARD_JOB':window.__removed=__state.jobs.find(j=>j.id===m.id);value={id:m.id,expires:Date.now()+15000};__state.jobs=__state.jobs.filter(j=>j.id!==m.id);__changed();break;
+   case 'UNDO_JOB':__state.jobs.unshift(__removed);__changed();break;
+   case 'IMAGE_PREVIEW':value='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';break;
    case 'REMOVE':__state.jobs=__state.jobs.filter(j=>j.id!==m.id);__changed();break;
    case 'CLEAR_ALL':__state.jobs=[];__changed();break;
    case 'CLEAR_CHAT':__state.jobs=__state.jobs.filter(j=>j.conversationId!==m.conversationId);__changed();break;
@@ -26,7 +30,7 @@ async function setup(mode='manager',options={}){
    case 'UPDATE_INFO':value={version:'0.6.3',pending:null};break;
    case 'CHECK_UPDATE':value={status:'throttled'};break;
    case 'DIAGNOSTICS':value={version:'0.6.3',conversations:[]};break;
-   case 'SETTINGS':__state.settings.preserveModel=m.preserveModel;break;
+   case 'SETTINGS':Object.assign(__state.settings,m);__changed();break;
   }return {ok:true,value};}}};
  },{seed:state()});
  try{await page.goto(mode==='manager'?'https://chatgpt.com/fixture/ui/manager.html':'https://chatgpt.com/c/'+A);}catch(e){await ctx.close();throw e;}
@@ -36,6 +40,24 @@ async function setup(mode='manager',options={}){
 async function run(name,fn,mode='manager'){let s;try{s=await setup(mode);await fn(s);results.push({name,passed:true});}catch(e){results.push({name,passed:false,error:e.message});}finally{await s?.close();}console.log(JSON.stringify(results.at(-1)));}
 const sleep=page=>page.waitForTimeout(260);
 try{
+ await run('manager: move, send priority and undo',async({page,row})=>{
+  await row('j1').locator('.cq-number').dragTo(row('j2'));await sleep(page);
+  assert.equal(await page.evaluate('__state.jobs[0].id'),'j2');
+  await row('j1').getByRole('button',{name:'Enviar ahora'}).click();await sleep(page);
+  assert.equal(await page.evaluate('__state.jobs[0].id'),'j1');
+  await row('j1').getByRole('button',{name:'Retirar pendiente'}).click();
+  await page.getByRole('button',{name:'Deshacer'}).click();await sleep(page);
+  assert.equal(await page.evaluate('__state.jobs.length'),3);
+ });
+ await run('manager: history, configurable shortcut and image preview',async({page,row})=>{
+  await page.evaluate(()=>{__state.history=[{conversationId:__state.jobs[0].conversationId,sentAt:Date.now()}];__state.jobs[0].files[0].type='image/png';__state.jobs[0].model={engine:'Test',effort:'high'};__state.jobs[0].createdAt=Date.now()-120000;__changed()});await sleep(page);
+  assert.match(await row('j1').locator('.cq-meta').innerText(),/Test · high · 2 min/);
+  await row('j1').getByRole('button',{name:/Vista previa/}).click();
+  await row('j1').locator('.cq-preview').waitFor();
+  await page.locator('#activity-toggle').click();assert.match(await page.locator('#activity-list').innerText(),/Enviado/);
+  await page.locator('#tools-toggle').click();await page.locator('#shortcut').selectOption('Alt+Enter');await sleep(page);
+  assert.equal(await page.evaluate('__state.settings.shortcut'),'Alt+Enter');
+ });
  await run('panel: collapse persists through refresh without pausing or clearing',async({page})=>{
   const panel=page.locator('#cq2-panel');
   await panel.getByRole('button',{name:'Plegar cola'}).click();
