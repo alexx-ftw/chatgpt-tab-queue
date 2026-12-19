@@ -166,9 +166,16 @@ try {
  await page.goto(new URL('/ui/manager.html',worker.url()).href);
  await page.locator('#board-toggle').click();
  assert.equal(await page.locator('#board>div').count(),4);
+ const blocked=page.locator('#board>div').nth(2);
+ assert.ok(await blocked.locator('button').count()>0);
+ assert.match(await blocked.locator('strong').innerText(),english?/Review/:/Revisar/);
+ assert.equal(await page.locator('#board>div').first().locator('button').count(),0);
+ const startExpiry=Date.now();
  const row=page.locator('.cq-job').filter({hasText:'Alpha'}).first();
  await row.locator('.review-row select').selectOption('15');
  await page.waitForFunction(async()=>(await CQClient.rpc('GET_STATE')).jobs.some(j=>j.text.includes('Alpha')&&j.expiresAt>Date.now()));
+ const expiry=(await state()).jobs.find(j=>j.text.includes('Alpha')).expiresAt;
+ assert.ok(expiry>=startExpiry+900000&&expiry<=Date.now()+900000);
  await row.locator('[data-icon="edit"]').click();
  await row.locator('textarea').fill('Revised Alpha');
  await row.locator('textarea').press('Control+Enter');

@@ -3,8 +3,9 @@
  const selected=new Set();
  const box=document.createElement('div');box.className='batch';$('queues').before(box);
  const make=(tag,label)=>{const n=document.createElement(tag);n.textContent=label;return n;};
- let state,refresh,report,drag;
+ let state,refresh,report,drag,applying=false;
  async function apply(action,ids,destination){
+  if(applying)return;applying=true;
   try{
    if(['merge','hybrid'].includes(action)){
     const params={ids,hybrid:action==='hybrid'};
@@ -25,8 +26,8 @@
     if(!confirm((action==='copy'?'¿Copiar ':'¿Mover ')+ids.length+' mensaje(s) y sus archivos a '+c.title+' · '+destination.slice(-8)+'?'))return;
    }
    if(action==='remove'&&!confirm('¿Retirar '+ids.length+' mensajes de la cola?'))return;
-   await rpc('BATCH',{action,ids,prefix,destination});selected.clear();await refresh();
-  }catch(e){report(e);}
+   await rpc('BATCH',{action,ids,prefix,destination,requestId:crypto.randomUUID()});selected.clear();await refresh();
+  }catch(e){report(e);}finally{applying=false;}
  }
  const summary=make('span',''),dest=make('select','');dest.setAttribute('aria-label','Chat de destino');
  box.append(summary,dest);

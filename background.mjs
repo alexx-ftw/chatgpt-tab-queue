@@ -282,6 +282,8 @@ async function handle(m,sender){
   case 'BATCH':{
    if(!who.ui)throw Error('Abre el gestor.');
    await coordinator.change(s=>{
+    if(typeof m.requestId!=='string'||!m.requestId||m.requestId.length>80)throw Error('Vuelve a abrir el gestor.');
+    if(s.batchIds?.includes(m.requestId))return store.NO_CHANGE;
     const ids=s.jobs.filter(j=>m.ids.includes(j.id)).map(j=>j.conversationId);
     if(['copy','move'].includes(m.action))ids.push(m.destination);
     return reversible(s,ids,m.action==='remove'?'Retirada':'Lote',()=>batch(s,m,Date.now()),Date.now());

@@ -7,10 +7,11 @@ export function conflicts(jobs){
  for(const j of jobs){
   const m=/^(no |don't |do not )?(borra|elimina|publica|envía|instala|cambia|edita|delete|send|publish|install|change|edit)\s+(.+)$/i.exec(j.text.trim().toLowerCase().replace(/^no (borres|elimines|publiques|envíes|instales|cambies|edites) /,(_,v)=>'no '+({borres:'borra',elimines:'elimina',publiques:'publica',envíes:'envía',instales:'instala',cambies:'cambia',edites:'edita'}[v])+' ').replace(/[.!]+$/,'').replace(/\s+/g,' '));
   if(!m)continue;
-  const k=m[2]+' '+m[3],prev=seen.get(k);
-  if(prev&&prev.negative!==!!m[1]){ids.add(prev.id);ids.add(j.id);}
-  seen.set(k,{id:j.id,negative:!!m[1]});
+  const k=m[2]+' '+m[3];
+  if(!seen.has(k))seen.set(k,[[],[]]);
+  seen.get(k)[Number(!!m[1])].push(j.id);
  }
+ for(const [yes,no] of seen.values())if(yes.length&&no.length)for(const id of [...yes,...no])ids.add(id);
  return ids;
 }
 export function version(j){
@@ -30,21 +31,23 @@ export function reviewAction(s,p,now){
  j.editRevision=p.revision+1;
 }
 const fingerprint=(s,ids)=>JSON.stringify([
- ids.map(id=>[id,s.conversations[id]?.lastDelivery?.jobId,s.conversations[id]?.waiting?.receiptId]),
- s.jobs.filter(j=>ids.includes(j.conversationId)).map(j=>[j.id,j.conversationId,j.status,j.editRevision,j.anchor,j.notBefore,j.expiresAt,j.files.map(f=>f.id)])
+ ids.map(id=>[id,s.conversations[id]?.lastDelivery?.jobId,s.conversations[id]?.waiting?.receiptId,s.conversations[id]?.interrupted]),
+ s.jobs.filter(j=>ids.includes(j.conversationId))
 ]);
 export function reversible(s,ids,label,fn,now){
  const lanes=[...new Set(ids)],before=s.jobs.filter(j=>lanes.includes(j.conversationId));
- const eligible=before.length&&before.every(j=>j.status==='queued'&&!j.attempt)&&JSON.stringify(before).length<=3000000;
+ const eligible=before.length&&before.every(j=>['queued','held'].includes(j.status)&&!j.attempt)&&JSON.stringify(before).length<=3000000;
  const jobs=eligible?structuredClone(before):null;
+ const order=s.jobs.map(j=>j.id);
+ const flags=lanes.map(id=>s.conversations[id]?.interrupted);
  const result=fn();
  delete s.undoChange;
- if(jobs)s.undoChange={token:crypto.randomUUID(),label,lanes,jobs,expires:now+(label==='Retirada'?15000:60000),after:fingerprint(s,lanes)};
+ if(jobs)s.undoChange={token:crypto.randomUUID(),label,lanes,jobs,order,flags,expires:now+(label==='Retirada'?15000:60000),after:fingerprint(s,lanes)};
  return result;
 }
 export function validUndo(s,now){
  const u=s.undoChange;
- return u&&u.expires>now&&u.lanes.every(id=>s.conversations[id]&&!s.conversations[id].editPause)&&u.after===fingerprint(s,u.lanes);
+ return u&&u.order&&u.flags&&u.expires>now&&u.lanes.every(id=>s.conversations[id]&&!s.conversations[id].editPause)&&u.after===fingerprint(s,u.lanes);
 }
 export function restoreChange(s,token,now){
  const u=s.undoChange;
@@ -52,11 +55,20 @@ export function restoreChange(s,token,now){
  const ids=new Set(u.jobs.map(j=>j.id));
  if(s.jobs.some(j=>!u.lanes.includes(j.conversationId)&&ids.has(j.id)))throw Error('El destino ha cambiado.');
  if(u.label==='Retirada'&&u.jobs.some(j=>!s.jobs.some(x=>x.id===j.id)&&!s.removals?.some(r=>r.job.id===j.id&&r.expires>now)))throw Error('Ya no están disponibles los archivos.');
- const restored=u.jobs.map(j=>({...j,editRevision:(j.editRevision||0)+2}));
- s.jobs=s.jobs.filter(j=>!u.lanes.includes(j.conversationId)).concat(restored);
+ const current=new Map(s.jobs.map(j=>[j.id,j]));
+ const original=new Map(u.jobs.map(j=>[j.id,j]));
+ const others=s.jobs.filter(j=>!u.lanes.includes(j.conversationId));
+ // Preserve the live order of other chats. Restore affected rows at their original boundaries.
+ const result=[];let n=0;
+ for(const id of u.order){
+  const job=original.get(id);
+  if(job)result.push(job.status==='held'?current.get(id):{...job,editRevision:(job.editRevision||0)+2});
+  else if(current.has(id)&&n<others.length)result.push(others[n++]);
+ }
+ s.jobs=result.concat(others.slice(n));
  s.removals=(s.removals||[]).filter(r=>!ids.has(r.job.id));
  for(const id of u.lanes){
-  const c=s.conversations[id];c.paused=true;c.reason='Cambio deshecho. Revisa antes de reanudar.';
+  const c=s.conversations[id];c.interrupted=u.flags[u.lanes.indexOf(id)];c.paused=true;c.reason='Cambio deshecho. Revisa antes de reanudar.';
  }
  delete s.undoChange;
 }

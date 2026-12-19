@@ -60,7 +60,10 @@
       const filtered=g.jobs.length!==g.all.length;
       if(!v.progress){v.progress=document.createElement('progress');v.progress.setAttribute('aria-label','Progreso de la cola');v.title.parentElement.append(v.progress);}
       const remaining=g.all.length+Number(!!c.waiting);
-      v.progress.max=Math.max(v.progress.max,remaining);v.progress.value=v.progress.max-remaining;
+      const members=new Set(g.all.map(j=>j.id));if(c.waiting)members.add(c.lastDelivery?.jobId||c.waiting.receiptId);
+      if(!v.members||![...members].some(id=>v.members.has(id)))v.progress.max=remaining;
+      else v.progress.max=Math.max(v.progress.max,remaining);
+      v.members=members;v.progress.value=v.progress.max-remaining;
       v.progress.hidden=v.progress.max<2;
       V.text(v.sub,`${filtered?`${g.jobs.length} de ${g.all.length}`:g.all.length} pendiente${g.all.length===1?'':'s'} · ${V.queueStatus(c,g.all,{paused:state.paused})}`);
       const samples=(c.responseTimes||[]).filter(n=>n>0&&n<86400000).sort((a,b)=>a-b);

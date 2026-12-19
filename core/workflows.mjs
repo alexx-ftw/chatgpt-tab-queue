@@ -1,3 +1,4 @@
+import {version} from './review.mjs';
 import {planJob} from './plans.mjs';
 import {addJob} from './model.mjs';
 
@@ -67,6 +68,7 @@ export function stopReason(run,text,prior){
  return '';
 }
 export function batch(s,p,now){
+ if(p.requestId&&s.batchIds?.includes(p.requestId))return;
  const ids=new Set(p.ids),jobs=s.jobs.filter(j=>ids.has(j.id));
  if(!jobs.length||jobs.length!==ids.size||jobs.some(j=>j.status!=='queued'||j.attempt||s.conversations[j.conversationId].editPause))throw Error('La selección cambió. Vuelve a revisarla.');
  const c=s.conversations[p.destination];
@@ -77,7 +79,7 @@ export function batch(s,p,now){
    s.jobs.splice(s.jobs.indexOf(j),1);s.conversations[j.conversationId].interrupted=true;
   }else if(p.action==='prefix'){
    if(!p.prefix?.trim()||j.text.length+p.prefix.length>2000000)throw Error('Revisa el prefijo.');
-   j.text=p.prefix+j.text;j.doc=null;j.editRevision=(j.editRevision||0)+1;
+   version(j);j.text=p.prefix+j.text;j.doc=null;j.editRevision=(j.editRevision||0)+1;
   }else if(['move','copy'].includes(p.action)){
    if(j.flow||j.recurrence||j.link||j.run||j.boundReply||j.after||s.jobs.some(x=>x.link?.previous===j.id))throw Error('Revisa primero los enlaces de la secuencia.');
    const copy=addJob(s,{target:c,text:j.text,files:j.files,model:j.model,options:j.options},now);
@@ -90,5 +92,6 @@ export function batch(s,p,now){
    if(p.action==='move'){s.conversations[j.conversationId].interrupted=true;s.jobs.splice(s.jobs.indexOf(j),1);}
   }else throw Error('Acción desconocida.');
  }
+ if(p.requestId)s.batchIds=[p.requestId,...(s.batchIds||[])].slice(0,200);
  checkCycles(s);
 }

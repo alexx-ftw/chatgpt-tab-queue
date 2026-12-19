@@ -1,6 +1,10 @@
 (()=>{
  const en=chrome.i18n?.getUILanguage?.().toLowerCase().startsWith('en');
  const labels=new Map(`Tablero|Board
+Completadas|Completed
+Pendientes|Pending
+En curso|In progress
+Revisar|Review
 Editar texto|Edit text
 Pausar ante preguntas|Pause on questions
 Avisar de instrucciones opuestas|Warn about opposite instructions
