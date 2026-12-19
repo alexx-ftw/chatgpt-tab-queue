@@ -24,9 +24,9 @@ globalThis.CQPage = function CQPage(args) {
     const setTimeout = pageWorld.setTimeout.bind(pageWorld), clearTimeout = pageWorld.clearTimeout.bind(pageWorld);
     const queueMicrotask = (pageWorld.queueMicrotask || rootWorld.queueMicrotask).bind(pageWorld);
   args=args||{};
-  const FORM='form[data-chatgpt-composer],form[data-type="unified-composer"],[data-role="composer"]';
+  const FORM='form[data-chatgpt-composer],form[data-thread-find-composer][data-composer-placement="thread"],form[data-type="unified-composer"],[data-role="composer"]';
   const dotKey=location.pathname.match(/^\/dots\/([a-f0-9-]{20,64}~[a-f0-9-]{20,64})\/?$/i)?.[1]||null;
-  const EDITOR='[data-composer-markdown][contenteditable="true"],#prompt-textarea[contenteditable="true"],textarea#prompt-textarea,.ProseMirror[contenteditable="true"][role="textbox"]';
+  const EDITOR='[data-composer-markdown][contenteditable="true"],#prompt-textarea[contenteditable="true"],textarea#prompt-textarea,.ProseMirror[contenteditable="true"][role="textbox"],[data-testid="prompt-textarea"][contenteditable="true"][role="textbox"]';
   const STOP=/^(stop|stop generating|stop response|detener|detener generación|detener respuesta|parar)$/i;
   const SEND=/^(send|send message|send prompt|enviar|enviar mensaje)$/i;
   const VOICE=/^(start voice|start voice mode|voice mode|iniciar voz|iniciar modo de voz|iniciar modo voz|modo de voz)$/i;
@@ -342,7 +342,9 @@ globalThis.CQPage = function CQPage(args) {
   }
   const buttons=form?[...form.querySelectorAll('button')].filter(visible):[];
   const stop=buttons.find(b=>b.dataset.testid==='stop-button'||STOP.test(label(b)));
-  const send=buttons.find(b=>b.dataset.testid==='send-button'||SEND.test(label(b)));
+  const senders=buttons.filter(b=>!STOP.test(label(b))&&(b.dataset.testid==='send-button'||SEND.test(label(b))||
+    (b.type==='submit'&&b.getAttribute('data-testid')==='composer-submit-button')));
+  const send=senders.length===1?senders[0]:null;
   const voice=buttons.find(b=>VOICE.test(label(b)));
   let state=stop?'busy':(send&&enabled(send))||(voice&&enabled(voice))?'idle':'unknown';
   if(form?.getAttribute('aria-busy')==='true')state='busy';
@@ -475,6 +477,7 @@ globalThis.CQPage = function CQPage(args) {
   }
   let blocked='';
   if(navigator.onLine===false)blocked='Sin conexión';
+  else if(senders.length>1)blocked='Hay varios botones de envío. Cierra los editores adicionales antes de continuar.';
   else if(modalBlocked())blocked='Hay un menú o diálogo abierto';
   else if(dotForm&&!dotIdentity)blocked='No se puede verificar el destino de Replies. El borrador se conserva.';
   const error=[...(turn||form||document).querySelectorAll('[role="alert"],[data-testid="error-message"]')].find(e=>visible(e)&&clean(e.textContent));
@@ -878,6 +881,19 @@ globalThis.CQPage = function CQPage(args) {
     case 'guardStart':return startGuard();
     case 'guardCheck':{const g=globalThis[GUARD];if(args.conversationId&&pathId!==args.conversationId)return {ok:true};return g?.token===args.token&&Date.now()<g.expires?{ok:!g.conflict,reason:g.conflict}:{ok:false,reason:'La protección del borrador se perdió o caducó. Reintenta el mensaje.'};}
     case 'guardEnd':{const g=globalThis[GUARD];if(g?.token===args.token){stopGuard(g);delete globalThis[GUARD];return {ok:!g.conflict,reason:g.conflict};}return {ok:true};}
+    case 'readReply':{
+      ensureRoute();
+      if(dotForm||state!=='idle'||blocked||!finalId||finalId!==args.finalId||!lastUser?.id||lastUser.id!==args.beforeUser)return null;
+      const candidates=[...(turn||scope).querySelectorAll('[data-chatgpt-assistant-response][data-final-response],[data-message-author-role="assistant"],[data-chatgpt-search-unit-key$=":assistant"]')]
+        .filter(n=>visible(n)&&(messageId(n)===finalId||n.getAttribute('data-chatgpt-search-message-ids')?.trim()===finalId));
+      if(candidates.length!==1)return null;
+      const node=candidates[0],order=[...scope.querySelectorAll('*')];
+      if(order.indexOf(node)<=order.indexOf(users.at(-1))||users.at(-1).contains(node))return null;
+      const blocks=[...node.querySelectorAll('.markdown,[data-message-text]')].filter(visible);
+      const roots=blocks.filter(b=>!blocks.some(p=>p!==b&&p.contains(b)));
+      const text=clean((roots.length?roots:[node]).map(n=>receiptText(n)).join('\n'));
+      return text&&text.length<=100000?{id:finalId,text}:null;
+    }
     case 'inspect':return snapshot;
     case 'capture':ensureRoute();return capture();
     case 'captureAnnotated':return withAnnotationPopover();
