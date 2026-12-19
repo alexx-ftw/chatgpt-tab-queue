@@ -2,9 +2,14 @@
  'use strict';
  const VERSION=chrome.runtime.getManifest().version,previous=globalThis.__CQ2Content;
  if(previous?.version===VERSION)return;previous?.dispose?.();
+ const titleTag=/^⟦\d+ · [▶Ⅱ…]⟧ /;
+ function updateTitle(count=0,status='…'){
+  const title=(count?'⟦'+count+' · '+status+'⟧ ':'')+document.title.replace(titleTag,'');
+  if(title!==document.title)document.title=title;
+ }
  let disposed=false,observer=null,interval=null;const listeners=[];
  function listen(target,type,fn,opts){target.addEventListener(type,fn,opts);listeners.push(()=>target.removeEventListener(type,fn,opts));}
- globalThis.__CQ2Content={version:VERSION,dispose(){disposed=true;for(const remove of listeners)remove();observer?.disconnect();clearInterval(interval);clearTimeout(refreshTimer);clearTimeout(heartbeatTimer);clearTimeout(toastTimer);document.querySelectorAll('[data-cq-count]').forEach(n=>n.remove());jobList?.dispose();host?.remove();toast?.remove();for(const task of uploads.values())task.cancelled=true;try{chrome.runtime.onMessage.removeListener(onRuntimeMessage);}catch{}},nativeFiles:previous?.nativeFiles||new Map(),uiDrafts:previous?.uiDrafts||new Map()};
+ globalThis.__CQ2Content={version:VERSION,dispose(){disposed=true;updateTitle();for(const remove of listeners)remove();observer?.disconnect();clearInterval(interval);clearTimeout(refreshTimer);clearTimeout(heartbeatTimer);clearTimeout(toastTimer);document.querySelectorAll('[data-cq-count]').forEach(n=>n.remove());jobList?.dispose();host?.remove();toast?.remove();for(const task of uploads.values())task.cancelled=true;try{chrome.runtime.onMessage.removeListener(onRuntimeMessage);}catch{}},nativeFiles:previous?.nativeFiles||new Map(),uiDrafts:previous?.uiDrafts||new Map()};
  const {rpc,storeFile,prettySize}=globalThis.CQClient;
  const FORM='form[data-chatgpt-composer],form[data-thread-find-composer][data-composer-placement="thread"],form[data-type="unified-composer"],[data-role="composer"]';
  const EDITOR='[data-composer-markdown][contenteditable="true"],#prompt-textarea[contenteditable="true"],textarea#prompt-textarea,.ProseMirror[contenteditable="true"][role="textbox"],[data-testid="prompt-textarea"][contenteditable="true"][role="textbox"]';
@@ -120,9 +125,10 @@
   if(host.parentNode!==form.parentNode||host.nextSibling!==form)form.before(host);
   return true;
  }
- function render(){
+ function render(current){
   if(disposed||!state)return;
-  const snap=inspect(),key=target(snap).id,cid=state.aliases[key]||key,c=state.conversations[cid],jobs=state.jobs.filter(j=>j.conversationId===cid);
+  const snap=current||inspect(),key=target(snap).id,cid=state.aliases[key]||key,c=state.conversations[cid],jobs=state.jobs.filter(j=>j.conversationId===cid);
+  updateTitle(state.settings.titles?jobs.length+Number(!!c?.waiting):0,state.paused||c?.paused?'Ⅱ':c?.waiting||snap.state==='busy'?'▶':'…');
   // Only pending queues are shown. Keep an actively edited, concurrently removed
   // item available for copying rather than silently destroying unsaved user text.
   for(const row of document.querySelectorAll('[data-sidebar-chatgpt-conversation-key]')){
@@ -309,10 +315,11 @@
   const seen=seenCards.get(t.id)||{};
   if(snap.attachments.count)seenCards.set(t.id,{...seen,hadCards:true});
   else if(seen.hadCards&&!saving&&Date.now()-(seen.capturedAt||0)>1500){nativeFiles.delete(t.id);seenCards.delete(t.id);}
+  if(!state.jobs.length&&!Object.values(state.conversations||{}).some(c=>c.waiting)&&!host)return;
   const sidebar=globalThis.CQPage({cmd:'sidebar'});
   const report=JSON.stringify([snap.pathId,snap.state,snap.lastUser?.id||null,snap.finalId||null,location.pathname,state.isHelper,sidebar]);
   if(force||report!==lastReport){lastReport=report;await rpc('REPORT',{pathId:snap.pathId,state:snap.state,sidebar}).catch(()=>{});}
-  if(!disposed)render();
+  if(!disposed&&!force)render(snap);
  }
  function scheduleHeartbeat(){if(disposed||heartbeatTimer)return;heartbeatTimer=setTimeout(()=>{heartbeatTimer=null;heartbeat().catch(()=>{});},120);}
  function start(){
@@ -337,7 +344,11 @@
    }))scheduleHeartbeat();
   });
   observer.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['aria-label','disabled','aria-disabled','data-map-composer-conversation','data-above-composer-conversation-id','hidden','aria-hidden','inert','class','style','data-visible','data-active','data-message-id','data-chatgpt-search-message-ids','data-chatgpt-search-unit-key','data-talvt-turn-state','data-final-response','data-accepted-prompt-id']});
-  interval=setInterval(()=>heartbeat(true).catch(()=>{}),5000);
+  let idleChecks=0;
+  interval=setInterval(()=>{
+   if(!state?.jobs?.length&&!nativeFiles.size&&!Object.values(state?.conversations||{}).some(c=>c.waiting)&&++idleChecks%6)return;
+   heartbeat(true).catch(()=>{});
+  },5000);
   for(const name of ['pageshow','online','popstate'])listen(window,name,()=>heartbeat(true).catch(()=>{}));
   listen(document,'visibilitychange',()=>heartbeat(true).catch(()=>{}));
  }

@@ -42,6 +42,64 @@ v0.5.1 database/client modules. It is a data-transfer tool, not an updater.
 Transfer files contain private data: never upload them to this repository.
 The transfer screen currently caps total attachment data at 256 MiB.
 
+## v1.2.0 · Flujos, importación y supervisión
+
+La versión que muestra Brave procede de `manifest.version`. La 1.1.0 llevaba una
+etiqueta de la 1.0.0. Se eliminó ese campo y se comprueba en cada publicación.
+
+### Flujos entre chats
+
+En **Todas las colas → Flujos**, elige una conversación estándar por paso.
+Escribe instrucciones, modelo opcional y una frase para decidir la ruta.
+Elige el siguiente paso de cada rama o Terminar. La comparación es literal y
+no distingue mayúsculas. Se admiten 24 pasos y hasta 50 turnos por ejecución,
+incluidos los ciclos. Guarda el diseño localmente para reutilizarlo.
+
+![Editor de flujos con dos conversaciones de prueba](docs/flows-v120.png)
+
+Solo se comparte el texto de la respuesta anterior si incluyes `{{respuesta}}`
+en el paso receptor. Verifica los destinos y evita transferir datos privados o
+instrucciones de terceros a chats con permisos adicionales. La extensión
+comprueba el turno y su identificador antes de continuar. Si el turno cambia,
+la secuencia se cancela. Revisa las acciones sensibles antes de autorizarlas.
+Para detener el flujo, retira el pendiente o cancela los pasos futuros desde
+**Supervisión** mientras se completa una respuesta.
+
+### Mensajes y controles
+
+- En **+ Nuevo mensaje**, pega contenido con Ctrl+V, revisa Markdown básico o
+  recupera texto del historial opcional. En la edición de un pendiente puedes
+  deshacer y rehacer cambios antes de guardar.
+- **Importar y repetir** admite hasta 200 mensajes de texto. Usa una línea por
+  entrada en TXT, separadores `---` en Markdown, filas de CSV con la columna
+  texto, mensaje, prompt o text, o una lista JSON de cadenas u objetos con
+  text o prompt. La división por tamaño mantiene los bloques de código. Si un
+  bloque o una línea supera el límite, aumenta el tamaño antes de continuar.
+- Las repeticiones admiten de 2 a 365 envíos por intervalos de minutos, 24 h
+  o 7 días. El siguiente se programa después de la respuesta. Se omiten los
+  intervalos perdidos y se conserva el orden de la cola.
+- **Comandos** abre la búsqueda de acciones y el panel lateral en navegadores
+  compatibles. Configura Ctrl+K o Ctrl+Mayús+K en Ajustes del gestor.
+  El indicador opcional del título muestra actividad y número de pendientes.
+
+### Recuperación y recursos
+
+**Supervisión** muestra los tiempos de espera y respuesta, las colas sin
+progreso, el tiempo medio por ciclo del coordinador y el espacio usado por
+adjuntos y almacenamiento local. Los ciclos incluyen esperas del navegador.
+El diagnóstico de compatibilidad periódico y los avisos se activan en Ajustes.
+Tras tres minutos sin progreso, con recuperación activada, se vuelve a buscar
+el editor disponible sin repetir clics de envío inciertos.
+
+La copia automática opcional conserva en el navegador la última cola estable
+con hasta 16 MiB de archivos únicos. Sobrevive al vaciado de la cola. Desactiva
+la opción para borrarla. Descarga la copia y usa Transferir cola para restaurarla
+en una instalación vacía. Revisa los pendientes antes de reanudar, en especial
+los que ya se enviaron después de la copia. Los diseños de flujo y calendarios
+recurrentes no se reactivan al importar. La pérdida del perfil elimina también
+sus copias locales. Los adjuntos nuevos se verifican por bloques al leerlos.
+Los pendientes pueden compartir archivos iguales en nombre, tipo, tamaño y contenido.
+
 ## v1.1.0 · Secuencias y gestión de varias colas
 
 En **Todas las colas → + Nuevo mensaje → Automatización y otros destinos**,

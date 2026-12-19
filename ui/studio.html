@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Flujos · ChatGPT Queue</title><link rel="stylesheet" href="manager.css"><link rel="stylesheet" href="studio.css"></head>
+<body><main>
+<header><a href="manager.html">← Todas las colas</a><h1>Flujos y mensajes</h1></header>
+<nav><button id="mode-flow" aria-pressed="true">Flujo entre chats</button><button id="mode-import">Importar y repetir</button><button id="mode-health">Supervisión</button></nav>
+<section id="flow">
+<div class="commands"><select id="library" aria-label="Secuencia guardada"><option value="">Secuencias locales</option></select><button id="save">Guardar como…</button><button id="forget">Eliminar</button></div>
+<p class="muted">Cada paso espera la respuesta del anterior. Inserta <code>{{respuesta}}</code> donde quieras compartir ese texto con el chat de destino.</p>
+<div id="nodes"></div>
+<div class="commands"><button id="append">+ Añadir paso</button><label>Máximo de turnos<input type="number" id="limit" value="10" min="1" max="50"></label></div>
+</section>
+<section id="imports" hidden>
+<label>Destino<input type="url" id="target" list="chats" placeholder="Pega el enlace de una conversación"></label>
+<div class="pair"><label>Archivo local<input id="file" type="file" accept=".txt,.md,.csv,.json"></label><label>Formato<select id="format"><option value="one">Un solo mensaje</option><option value="blocks">Separar con una línea ---</option><option value="lines">Un mensaje por línea</option><option value="split">Dividir por párrafos y código</option><option value="csv">CSV · texto o primera columna</option><option value="json">JSON · lista de mensajes</option></select></label></div>
+<label id="size-wrap" hidden>Caracteres por parte<input id="size" type="number" value="12000" min="100"></label>
+<label>Texto o datos<textarea rows="7" id="input" placeholder="Escribe o pega el contenido"></textarea></label>
+<div class="pair"><label>Frecuencia<select id="freq"><option value="0">Una vez</option><option value="1440">Cada 24 horas</option><option value="10080">Cada 7 días</option><option value="-1">Intervalo en minutos</option></select></label><label id="times-wrap" hidden>Envíos totales<input type="number" id="times" value="2" min="2" max="365"></label></div>
+<label id="minutes-wrap" hidden>Minutos entre envíos<input id="minutes" type="number" value="60" min="1"></label>
+<details open><summary id="preview-label">Vista previa</summary><div id="preview"></div></details>
+</section>
+<section id="health" hidden>
+<h2>Estado de las colas</h2><div id="lanes"></div>
+<h2>Actividad local</h2><p id="cost"></p><button id="diagnose">Comprobar compatibilidad</button><pre id="result"></pre>
+<h2>Copia de seguridad</h2><label class="inline"><input id="snapshots" type="checkbox">Guardar la última cola estable en este navegador</label>
+<p class="muted">Incluye mensajes y hasta 16 MiB de adjuntos. La copia permanece al vaciar la cola. Desactiva esta opción para borrarla. Puedes descargarla y recuperarla en pausa desde Transferir cola.</p>
+<p id="saved"></p><div class="commands"><button id="download">Descargar copia</button><a href="transfer.html">Transferir cola</a></div>
+</section>
+<datalist id="chats"></datalist>
+<p role="status" id="status"></p>
+<footer id="submit-area"><label>Empezar a partir de<input type="datetime-local" id="at"></label><button id="launch">Encolar flujo</button></footer>
+</main><script src="../core/client.js"></script><script src="markdown.js"></script><script type="module" src="studio.mjs"></script></body></html>

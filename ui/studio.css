@@ -1,0 +1,19 @@
+main{max-width:820px;padding:26px 18px 44px}header{margin-bottom:20px}a{color:var(--fg);text-underline-offset:4px}header a{color:var(--muted);font-size:13px}
+h1{font-size:26px;margin:18px 0 0}h2{font-size:17px;margin:22px 0 12px}
+nav,.commands,footer,.step-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+nav{border-bottom:1px solid var(--line);padding-bottom:14px;margin-bottom:20px}
+nav button{background:transparent;border-color:transparent}
+nav button[aria-pressed=true]{background:var(--soft);border-color:var(--line)}
+.muted,small{color:var(--muted);line-height:1.55}.step,.lane{border:1px solid var(--line);background:var(--panel);padding:17px;border-radius:16px;min-width:0;overflow-wrap:anywhere}
+.step-head{justify-content:space-between;margin-bottom:8px}.step-head strong{font-size:15px}
+.arrow{color:var(--muted);font-size:13px;padding:10px 20px;overflow-wrap:anywhere}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+label{display:grid;gap:6px;min-width:0;font-size:13px;margin:10px 0}
+input,textarea,select{min-width:0;max-width:100%;width:100%;font:14px/1.45 system-ui;color:var(--fg);background:var(--bg);border-radius:9px;padding:9px;border:1px solid var(--line)}
+textarea{resize:vertical}.commands select{width:auto;max-width:100%}.commands label{display:flex;align-items:center}.commands input{width:80px}
+details{margin-top:12px}summary{cursor:pointer}pre,#preview{overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px}#preview article{padding:10px 0;border-bottom:1px solid var(--line)}
+footer{justify-content:space-between;border-top:1px solid var(--line);margin-top:12px}#launch{background:#176657;color:white;font-weight:600;padding:11px 20px}
+.inline{display:flex;align-items:center}.inline input{width:18px;height:18px}
+#status{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--fg)}#status[data-error=true]{color:var(--danger)}
+.lane{margin-bottom:8px;display:grid;gap:6px}
+@media(max-width:500px){.pair{grid-template-columns:1fr;gap:0}main{padding-inline:12px}.step{padding:12px}}

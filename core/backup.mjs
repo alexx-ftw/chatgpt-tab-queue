@@ -21,12 +21,14 @@ export function validateBackup(data){
   if(c.id!==id||target.id!==id)throw Error('La copia contiene un destino de conversación inválido.');
   // Routing metadata is derived from the validated destination, never trusted
   // from a backup. In particular, dots cannot gain hidden-frame transport.
+  if(c.waiting){delete c.waiting.flow;delete c.waiting.recurrence;}
   c.isNew=target.isNew;
   if(target.kind)c.kind=target.kind;else delete c.kind;
  }
- s.settings.recovery=false;s.settings.archive=false;s.settings.monitor=false;
+ s.settings.snapshots=false;s.settings.recovery=false;s.settings.archive=false;s.settings.monitor=false;
  s.settings.parallel=0;s.settings.notifications=false;s.settings.unattended=false;
  for(const j of s.jobs){
+  delete j.flow;delete j.recurrence;
   if(j.after&&(!s.conversations[j.after]||typeof j.after!=='string'||j.after===j.conversationId))throw Error('Dependencia de chat no válida.');
   if(j.run&&(!Number.isInteger(j.run.index)||!Number.isInteger(j.run.count)||j.run.index<2||j.run.index>j.run.count||j.run.count>10||typeof j.run.id!=='string'||typeof j.run.stop!=='string'||j.run.stop.length>200||(!j.link&&!j.boundReply)))throw Error('Secuencia no válida.');
   if(j.notBefore!==undefined&&(!Number.isSafeInteger(j.notBefore)||j.notBefore<0||j.notBefore>8640000000000000))throw Error('Fecha de envío no válida.');
@@ -48,21 +50,37 @@ export function validateBackup(data){
  for(const j of s.jobs)if(s.conversations[j.conversationId].isNew){j.status='held';j.reason='Este chat nuevo no tenía URL. Recupera el mensaje desde la vista de cola.';j.sourceTabId=null;}
  return {state:s,files:[...files.values()],parts};
 }
-export async function exportBackup(){
+export async function exportBackup(automatic=false){
  const initial=await getState();
- if(!initial.paused||initial.jobs.some(j=>['preparing','submitting'].includes(j.status)))throw Error('Pausa la cola y espera a que termine cualquier envío antes de exportar.');
+ if((!automatic&&!initial.paused)||initial.jobs.some(j=>['preparing','submitting'].includes(j.status)))throw Error('Pausa la cola y espera a que termine cualquier envío antes de exportar.');
  const ids=new Set(initial.jobs.flatMap(j=>j.files.map(f=>f.id)));
- const total=initial.jobs.flatMap(j=>j.files).reduce((n,f)=>n+f.size,0);if(total>LIMIT)throw Error('La transferencia admite hasta 256 MiB. No se ha modificado la cola.');
+ const total=[...new Map(initial.jobs.flatMap(j=>j.files.map(f=>[f.id,f.size]))).values()].reduce((n,size)=>n+size,0);if(total>LIMIT)throw Error('La transferencia admite hasta 256 MiB. No se ha modificado la cola.');
+ if(automatic&&total>16*1024*1024)throw Error('Copia automática limitada a 16 MiB de archivos.');
  const db=await openDB(),tx=db.transaction(['meta','files','parts'],'readonly');
- const [state,allFiles,allParts]=await Promise.all([request(tx.objectStore('meta').get('state')),request(tx.objectStore('files').getAll()),request(tx.objectStore('parts').getAll())]);
+ const [state,allFiles,allParts]=await Promise.all([request(tx.objectStore('meta').get('state')),request(tx.objectStore('files').getAll()),Promise.all([...ids].map(id=>request(tx.objectStore('parts').index('fileId').getAll(id)))).then(a=>a.flat())]);
  const out={format:'chatgpt-queue-backup',version:1,createdAt:new Date().toISOString(),state:state||initial,files:allFiles.filter(f=>ids.has(f.id)),parts:allParts.filter(p=>ids.has(p.fileId)).sort((a,b)=>a.fileId.localeCompare(b.fileId)||a.index-b.index).map(p=>({fileId:p.fileId,index:p.index,data:encoded(p.bytes)}))};
+ if(automatic){
+  out.state.draftBackups={};out.state.history=[];out.state.helpers={};
+  for(const c of Object.values(out.state.conversations)){c.waiting=null;delete c.previousDigest;}
+  for(const j of out.state.jobs){delete j.flow;delete j.recurrence;delete j.run;delete j.link;delete j.boundReply;delete j.after;}
+ }
  delete out.state.removals;delete out.state.failures;
  validateBackup(out);
  if((await getState()).revision!==out.state.revision)throw Error('La cola cambió durante la exportación. Repite la operación.');
  return out;
 }
 export async function importBackup(data){
- const incoming=validateBackup(data),db=await openDB(),tx=db.transaction(['meta','files','parts'],'readwrite'),end=done(tx);
+ const incoming=validateBackup(data);
+ const {checksum}=await import('./db.mjs');
+ for(const f of incoming.files){
+  const chunks=incoming.parts.filter(p=>p.fileId===f.id);
+  const hashes=[];
+  for(const part of chunks)hashes.push(await checksum(part.bytes));
+  if(f.hashes&&JSON.stringify(f.hashes)!==JSON.stringify(hashes))throw Error('La copia contiene un adjunto dañado.');
+  f.next=chunks.length;f.hashes=hashes;f.signature=await checksum(new TextEncoder().encode(hashes.join('')));
+  for(const j of incoming.state.jobs)for(const item of j.files)if(item.id===f.id)item.signature=f.signature;
+ }
+ const db=await openDB(),tx=db.transaction(['meta','files','parts'],'readwrite'),end=done(tx);
  try{
   const meta=tx.objectStore('meta'),current=await request(meta.get('state'));
   if(current?.removals?.length||current?.jobs?.length||Object.keys(current?.draftBackups||{}).length||Object.values(current?.conversations||{}).some(c=>c.waiting))throw Error('Importa en una instalación sin cola ni borradores guardados. No se sobrescribirá nada.');

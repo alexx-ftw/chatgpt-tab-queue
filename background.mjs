@@ -1,3 +1,6 @@
+import {startFlow,importRows,chainInfo,cancelChain} from './core/flows.mjs';
+import {watchQueue,active} from './core/watch.mjs';
+import {exportBackup} from './core/backup.mjs';
 import {uiEditOwner} from './core/editing.mjs';
 import './core/adapter.js';
 import './core/frame-page.js';
@@ -15,9 +18,42 @@ const updates=createNativeUpdates({runtime:chrome.runtime,getState:store.getStat
 const topPage=createPageRPC({execute:args=>chrome.scripting.executeScript(args),func:globalThis.CQPage});
 const surfaces=createSurfaceIO({api:chrome,page:topPage,frameFunc:globalThis.CQFrame});
 const {page,listTabs}=surfaces;
+const metrics={cycles:0,ms:0,started:Date.now()},seen=new Map();
+let busy=false,stalled=[],backupTask=Promise.resolve(),savedKey='';
+function snapshot(s){
+ if(!s.settings.snapshots||!s.jobs.length||s.jobs.some(j=>j.status!=='queued')||Object.values(s.conversations).some(c=>c.editPause))return;
+ const key=JSON.stringify(s.jobs.map(j=>[j.id,j.editRevision,j.notBefore,j.conversationId,j.status]));
+ if(key===savedKey)return;
+ savedKey=key;
+ backupTask=backupTask.then(async()=>{
+  const data=await exportBackup(true);
+  if(!data.state.jobs.length||!data.state.settings.snapshots)return;
+  await chrome.storage.local.set({queueRecovery:data,recoveryStatus:new Date().toLocaleString('es-ES')+' · '+data.state.jobs.length+' pendientes'});
+ }).catch(async e=>{savedKey='';await chrome.storage.local.set({recoveryStatus:e.message}).catch(()=>{});});
+}
+async function periodic(){
+ const s=await store.getState();
+ snapshot(s);
+ const items=watchQueue(s,Date.now(),seen);
+ stalled=items.map(x=>x.cid);
+ for(const {cid,entry} of items){
+  if(entry.checked)continue;
+  entry.checked=true;
+  const h=s.helpers[cid];
+  if(s.settings.recovery&&h&&!h.jobId&&!h.configuring){
+   if(Number.isInteger(h.tabId))await reattachPages(chrome,h.tabId);
+   await coordinator.change(state=>{
+    const helper=state.helpers[cid],c=state.conversations[cid];
+    if(!c||state.paused||c.paused||c.waiting||helper?.tabId!==h.tabId||helper.jobId||helper.configuring||state.jobs.find(j=>j.conversationId===cid)?.id!==entry.id)return;
+    delete state.helpers[cid];c.reason='Comprobando de nuevo el editor tras tres minutos de espera.';
+   });
+  }
+  if(s.settings.notifications&&chrome.notifications)await chrome.notifications.create('queue-delay-'+entry.id,{type:'basic',title:'ChatGPT Queue',iconUrl:chrome.runtime.getURL('icons/128.png'),message:'Una cola lleva tres minutos esperando. Revisa el estado en Todas las colas.'}).catch(()=>{});
+ }
+}
 async function publicState(tabId){
  const s=await store.getState(),helpers=s.helpers||{};
- return {...s,removals:undefined,conversations:Object.fromEntries(Object.entries(s.conversations).map(([id,{editPause,editReceipts,...c}])=>[id,{...c,editing:editPause?.sessions.length||0,editResume:editPause?editPause.resume!==false:null}])),jobs:s.jobs.map(({doc,attempt,...j})=>({...j,text:j.text.slice(0,40000),truncated:j.text.length>40000,attempt:attempt?{stage:attempt.stage,progress:attempt.progress}:null})),
+ return {...s,metrics,stalled,removals:undefined,conversations:Object.fromEntries(Object.entries(s.conversations).map(([id,{editPause,editReceipts,...c}])=>[id,{...c,waiting:c.waiting?{...c.waiting,chain:chainInfo(c.waiting),flow:undefined,recurrence:undefined}:null,editing:editPause?.sessions.length||0,editResume:editPause?editPause.resume!==false:null}])),jobs:s.jobs.map(({doc,attempt,flow,recurrence,...j})=>({...j,chain:chainInfo({flow,recurrence}),text:j.text.slice(0,40000),truncated:j.text.length>40000,attempt:attempt?{stage:attempt.stage,progress:attempt.progress}:null})),
    helpers:Object.fromEntries(Object.entries(helpers).map(([cid,h])=>[cid,{tabId:h.tabId,conversationId:cid}])),helper:null,
    draftBackups:Object.fromEntries(Object.entries(s.draftBackups||{}).map(([token,d])=>[token,{token,conversationId:d.conversationId,createdAt:d.createdAt,active:s.jobs.some(j=>j.attempt?.token===token&&['preparing','submitting'].includes(j.status))}])),
    isHelper:false};
@@ -40,7 +76,7 @@ async function notifyActivity(s){
  }
 }
 async function changed(){
- const s=await store.getState();notifyActivity(s).catch(()=>{});await chrome.action.setBadgeText({text:s.jobs.length?String(s.jobs.length):''});
+ const s=await store.getState();busy=active(s,Date.now());snapshot(s);notifyActivity(s).catch(()=>{});await chrome.action.setBadgeText({text:s.jobs.length?String(s.jobs.length):''});
  await chrome.action.setBadgeBackgroundColor({color:s.paused?'#b87528':'#22695c'});
  // Only invalidate; do not broadcast the contents of every queued message to every tab.
  for(const t of await listTabs())chrome.tabs.sendMessage(t.id,{channel:CHANNEL,type:'STATE_CHANGED'}).catch(()=>{});
@@ -58,7 +94,7 @@ async function boot(){
   await chrome.alarms.create('cq-check',{periodInMinutes:0.5});
  })();return bootPromise;
 }
-function schedule(){if(timer)return;timer=setTimeout(async()=>{timer=null;try{await boot();await coordinator.reconcileUIEdits(chrome.runtime);await coordinator.tick();await updates.applyWhenSafe();}catch(e){console.warn('[ChatGPT Queue]',e.message);}},80);}
+function schedule(){if(timer)return;timer=setTimeout(async()=>{timer=null;try{await boot();await coordinator.reconcileUIEdits(chrome.runtime);const t=performance.now();await coordinator.tick();metrics.cycles++;metrics.ms+=performance.now()-t;busy=active(await store.getState(),Date.now());await updates.applyWhenSafe();}catch(e){console.warn('[ChatGPT Queue]',e.message);}},80);}
 function senderInfo(sender){
  if(sender.id!==chrome.runtime.id)throw Error('Remitente no autorizado.');
  const own=String(sender.url||'').startsWith(chrome.runtime.getURL(''));
@@ -71,6 +107,23 @@ const base64=bytes=>{let s='';const a=new Uint8Array(bytes);for(let at=0;at<a.le
 async function handle(m,sender){
  const who=senderInfo(sender);await boot();
  switch(m.type){
+  case 'STUDIO':{
+   if(!who.ui)throw Error('Abre el gestor.');
+   const {result}=await coordinator.change(s=>{
+    if(m.action==='flow')return startFlow(s,m,Date.now());
+    if(m.action==='import')return importRows(s,m,Date.now());
+    if(m.action==='stop'){cancelChain(s,m.id);return true;}
+    throw Error('Acción no reconocida.');
+   });
+   if(m.at>Date.now())await chrome.alarms.create('queue-planned-'+crypto.randomUUID(),{when:m.at}).catch(()=>{});
+   schedule();return result;
+  }
+  case 'SNAPSHOTS':{
+   if(!who.ui)throw Error('Abre el gestor.');
+   await coordinator.change(s=>{s.settings.snapshots=m.enabled===true;});
+   if(!m.enabled){await backupTask;savedKey='';await chrome.storage.local.remove(['queueRecovery','recoveryStatus']);}
+   return true;
+  }
   case 'PING':return {version:chrome.runtime.getManifest().version};
   case 'CAPTURE_BEGIN':{
    if(updates.pending)throw Error('Actualizando la extensión. Tu borrador no se ha tocado; vuelve a pulsar Tab en un momento.');
@@ -110,7 +163,7 @@ async function handle(m,sender){
    return page(who.tabId,{cmd:m.annotationEntries?.length?'clearAnnotated':'clear',conversationId:job.conversationId,localId:state.conversations[job.conversationId]?.localId,expectText:job.text,expectDoc:job.doc,expectedFiles:m.nativeFiles||[],sourceText:m.sourceText,sourceDoc:m.sourceDoc,selectedTexts:m.selectedTexts,annotationEntries:m.annotationEntries});
   }
   case 'RELEASE':{
-   const {result:r}=await coordinator.change(s=>{const j=s.jobs.find(j=>j.id===m.id);if(!j||j.sourceTabId!==who.tabId||j.status!=='held')throw Error('El mensaje ya no está en espera.');j.status='queued';return true;});schedule();return r;
+   const {result:r}=await coordinator.change(s=>{const j=s.jobs.find(j=>j.id===m.id);if(!j||j.sourceTabId!==who.tabId||j.status!=='held')throw Error('El mensaje ya no está en espera.');j.status='queued';return store.consolidate(s);});await coordinator.cleanup(r);schedule();return true;
   }
   case 'DIAGNOSTICS':{
    if(!who.ui)throw Error('Abre Todas las colas para obtener el diagnóstico.');
@@ -136,6 +189,8 @@ async function handle(m,sender){
   case 'FILE_READ':{
    const s=await store.getState(),j=s.jobs.find(j=>j.id===m.jobId);
    if(!j||j.status!=='preparing'||j.attempt?.token!==m.token||j.attempt.tabId!==surfaceForSender(who.tabId,m.frameToken)||!j.files.some(f=>f.id===m.fileId)||s.paused||s.conversations[j.conversationId]?.paused)throw Error('Subida cancelada.');
+   const expected=j.files.find(f=>f.id===m.fileId);
+   if(expected.signature&&m.index===0&&(await store.getFile(m.fileId))?.signature!==expected.signature)throw Error('El adjunto cambió. Vuelve a añadirlo.');
    const bytes=await store.readPart(m.fileId,m.index);return bytes?base64(bytes):null;
   }
   case 'UPLOAD_RESULT':{
@@ -152,6 +207,13 @@ async function handle(m,sender){
   case 'PRIORITY':{
    if(!who.ui)throw Error('Abre el gestor.');
    await coordinator.change(s=>{s.conversations[m.id].priority=m.high?1:0;});schedule();return true;
+  }
+  case 'RECENT_TEXT':{
+   if(!who.ui)throw Error('Abre el gestor.');
+   const s=await store.getState();
+   const r=s.removals?.find(e=>e.sent&&e.job.id===m.id&&e.expires>Date.now());
+   if(!r)throw Error('Mensaje caducado.');
+   return r.job.text;
   }
   case 'ARCHIVE':{
    if(!who.ui)throw Error('Abre el gestor.');
@@ -176,7 +238,7 @@ async function handle(m,sender){
    for(const id of m.uploads||[]){
     const f=await store.getFile(id);
     if(!f?.ready||f.owner!==who.owner)throw Error('La carga del archivo no terminó.');
-    uploaded.push({id:f.id,name:f.name,size:f.size,type:f.type,lastModified:f.lastModified});
+    uploaded.push({id:f.id,signature:f.signature,name:f.name,size:f.size,type:f.type,lastModified:f.lastModified});
    }
    const id=await coordinator.plan({...m,owner:uiEditOwner(sender)},uploaded);
    if(m.at>Date.now())await chrome.alarms.create('queue-planned-'+id,{when:m.at});
@@ -232,8 +294,9 @@ async function handle(m,sender){
   case 'EDIT':return coordinator.change(s=>{const j=s.jobs.find(j=>j.id===m.id);if(!j||!['queued','held','error'].includes(j.status))throw Error('Ese mensaje ya se está enviando.');if(typeof m.text!=='string'||m.text.length>2000000||(!m.text.trim()&&!j.files.length))throw Error('Texto inválido.');j.text=m.text;j.doc=null;j.editRevision=(j.editRevision||0)+1;});
   case 'SETTINGS':return coordinator.change(s=>{
    if(who.ui){
-    for(const k of ['monitor','recovery','archive','compact','floating','badges','duplicates'])if(typeof m[k]==='boolean')s.settings[k]=m[k];
+    for(const k of ['titles','monitor','recovery','archive','compact','floating','badges','duplicates'])if(typeof m[k]==='boolean')s.settings[k]=m[k];
     if(m.archive===false)for(const r of s.removals||[])r.expires=0;
+    if(['off','Ctrl+K','Ctrl+Shift+K'].includes(m.palette))s.settings.palette=m.palette;
     if(Number.isInteger(m.parallel)&&m.parallel>=0&&m.parallel<=8)s.settings.parallel=m.parallel;
    }
    if(who.ui&&typeof m.notifications==='boolean'){s.settings.notifications=m.notifications;s.settings.notificationsSince=Date.now();}
@@ -272,7 +335,7 @@ async function monitor(){
  }
 }
 chrome.alarms.onAlarm.addListener(a=>{if(a.name==='cq-monitor')monitor().catch(()=>{});});
-chrome.alarms.onAlarm.addListener(a=>{if(a.name==='cq-check'||a.name.startsWith('queue-planned-'))schedule();});
+chrome.alarms.onAlarm.addListener(a=>{if(a.name==='cq-check')periodic().catch(()=>{});if(a.name==='cq-check'||a.name.startsWith('queue-planned-'))schedule();});
 chrome.runtime.onStartup.addListener(()=>{store.changeState(recoverAfterRestart).then(boot).then(schedule).catch(console.error);});
 chrome.runtime.onInstalled.addListener(details=>{
  (async()=>{await boot();if(details.reason==='update')await store.changeState(recoverAfterUpdate);await store.cleanOrphans();await reattachPages(chrome);await changed();schedule();})().catch(console.error);
@@ -282,5 +345,5 @@ chrome.tabs.onRemoved.addListener(id=>{reports.delete(id);coordinator.abandonTab
 chrome.tabs.onUpdated.addListener((_id,info)=>{if(info.status==='loading')coordinator.abandonTabEdits(_id).then(schedule).catch(console.error);if(info.status==='complete'||info.frozen===false){reattachPages(chrome,_id).catch(()=>{});schedule();}});
 chrome.action.onClicked.addListener(()=>chrome.tabs.create({url:chrome.runtime.getURL('ui/manager.html')}));
 // Fast while a worker is awake; alarms and content events recover after worker suspension.
-setInterval(schedule,1000);
+setInterval(()=>{if(busy||updates.pending)schedule();},1000);
 boot().then(schedule).catch(console.error);

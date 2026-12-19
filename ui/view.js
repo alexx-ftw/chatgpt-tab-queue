@@ -295,7 +295,14 @@
         finally {v.saving=false;cancel.disabled=false;input.readOnly=false;save.disabled=v.missing||!['queued','held','error'].includes(v.job.status);}
       },null,say);v.cancel=cancel;
       const copy=button('Copiar edición',async()=>{await navigator.clipboard.writeText(input.value);notify('Edición copiada.');},null,say);
-      footer.append(hint,copy,cancel,save);area.append(input,footer);v.body.append(area);v.form=area;v.save=save;v.input=input;v.hint=hint;
+      const past=[],future=[];
+      function back(from,to){
+        if(!from.length||v.saving)return;
+        to.push(input.value);d.value=input.value=from.pop();input.focus();onEditing(true);
+      }
+      const undo=button('Deshacer cambio',()=>back(past,future),null,say),redo=button('Rehacer cambio',()=>back(future,past),null,say);
+      input.addEventListener('beforeinput',()=>{if(past.at(-1)!==input.value)past.push(input.value);if(past.length>25)past.shift();future.length=0;});
+      footer.append(hint,undo,redo,copy,cancel,save);area.append(input,footer);v.body.append(area);v.form=area;v.save=save;v.input=input;v.hint=hint;
       input.addEventListener('input',()=>{d.value=input.value;onEditing(true);});
       input.addEventListener('keydown',e=>{if(e.isComposing)return;if(e.key==='Escape'){e.preventDefault();e.stopPropagation();cancel.click();}else if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();e.stopPropagation();if(!save.disabled)save.click();}});
       if(focus)input.focus({preventScroll:true});
@@ -318,9 +325,9 @@
       v.up.disabled=!v.prev;v.down.disabled=!v.next;v.send.hidden=!queued;v.send.disabled=!!ctx.paused;
       v.send.title=ctx.paused?'Reanuda la cola para enviar':'Enviar ahora o al terminar la respuesta actual';
       const m=job.model||{},model=m.engine||m.effortLabel||'',effort=m.effort||'';
-      if(v.plan)v.plan.hidden=!!job.run||!queued&&!job.planBlocked;
+      if(v.plan)v.plan.hidden=!!job.chain||!!job.run||!queued&&!job.planBlocked;
       const date=job.notBefore>Date.now()?new Date(job.notBefore).toLocaleString('es-ES',{dateStyle:'short',timeStyle:'short'}):'';
-      const detail=[job.run&&('Turno '+job.run.index+'/'+job.run.count),job.after&&'Espera otra cola',date&&'Desde '+date,job.link?'Vinculado':'',model,effort&&!model.toLowerCase().includes(effort.toLowerCase())?effort:'',age(job.createdAt)].filter(Boolean).join(' · ');
+      const detail=[job.chain?.label,job.run&&('Turno '+job.run.index+'/'+job.run.count),job.after&&'Espera otra cola',date&&'Desde '+date,job.link?'Vinculado':'',model,effort&&!model.toLowerCase().includes(effort.toLowerCase())?effort:'',age(job.createdAt)].filter(Boolean).join(' · ');
       text(v.meta,detail);v.meta.hidden=!detail;
       if(job.createdAt)v.meta.title=new Date(job.createdAt).toLocaleString('es-ES');
       const p=phase(job,ctx.paused);v.node.dataset.attention=String(p.attention);

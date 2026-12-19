@@ -1,6 +1,26 @@
 import {newState} from './model.mjs';
 const DB_NAME='eros-chatgpt-queue-2';
 let opening;
+export async function checksum(bytes){
+ const hash=await crypto.subtle.digest('SHA-256',bytes);
+ return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('');
+}
+export function consolidate(s){
+ const cache=new Map(),dropped=[];
+ for(const j of s.jobs){
+  const used=new Set(j.files.map(f=>f.id));
+  for(const f of j.files){
+   if(!f.signature)continue;
+   const key=JSON.stringify([f.name,f.type,f.size,f.signature]);
+   const id=cache.get(key);
+   if(!id)cache.set(key,f.id);
+   else if(j.status==='queued'&&!used.has(id)&&!s.conversations[j.conversationId]?.editPause){
+    dropped.push(f.id);f.id=id;used.add(id);
+   }
+  }
+ }
+ return [...new Set(dropped)];
+}
 export function openDB(){
   if(!opening)opening=new Promise((resolve,reject)=>{
     const r=indexedDB.open(DB_NAME,1);
@@ -36,21 +56,30 @@ export async function writePart(id,index,base64,owner){
   if(typeof base64!=='string'||base64.length>360000)throw Error('Bloque de archivo demasiado grande.');
   let raw;try{raw=atob(base64);}catch{throw Error('Bloque de archivo inválido.');}
   const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0)).buffer;
+  const digest=await checksum(bytes);
   const db=await openDB(),tx=db.transaction(['files','parts'],'readwrite'),end=done(tx);
   try{
     const store=tx.objectStore('files'),f=await request(store.get(id));
     if(!f||f.owner!==owner||f.ready||index!==f.next||f.bytes+bytes.byteLength>f.size)throw Error('Bloques de archivo fuera de orden o sin autorización.');
+    (f.hashes??=[]).push(digest);
     tx.objectStore('parts').put({fileId:id,index,bytes});f.next++;f.bytes+=bytes.byteLength;store.put(f);await end;
   }catch(e){try{tx.abort();}catch{}await end.catch(()=>{});throw e;}
 }
 export async function finishFile(id,owner){
+  const meta=await getFile(id);
+  const signature=await checksum(new TextEncoder().encode((meta?.hashes||[]).join('')));
   const db=await openDB(),tx=db.transaction('files','readwrite'),end=done(tx);
   try{const store=tx.objectStore('files'),f=await request(store.get(id));
     if(!f||f.owner!==owner||f.bytes!==f.size)throw Error('No se ha guardado el archivo completo.');
-    f.ready=true;store.put(f);await end;return f;
+    if(meta.next!==f.next)throw Error('El archivo cambió.');
+    f.signature=signature;f.ready=true;store.put(f);await end;return f;
   }catch(e){try{tx.abort();}catch{}await end.catch(()=>{});throw e;}
 }
-export async function readPart(id,index){return (await read('parts',[id,index]))?.bytes;}
+export async function readPart(id,index){
+ const [file,part]=await Promise.all([getFile(id),read('parts',[id,index])]);
+ if(file?.signature&&index<file.next&&(!part||await checksum(part.bytes)!==file.hashes?.[index]))throw Error('Archivo dañado. Vuelve a adjuntarlo.');
+ return part?.bytes;
+}
 export async function deleteFile(id){
   const db=await openDB(),tx=db.transaction(['files','parts'],'readwrite'),end=done(tx);
   tx.objectStore('files').delete(id);
