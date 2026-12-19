@@ -1,6 +1,19 @@
 (()=>{
  const en=chrome.i18n?.getUILanguage?.().toLowerCase().startsWith('en');
- const labels=new Map(`Todas las colas|All queues
+ const labels=new Map(`Tablero|Board
+Editar texto|Edit text
+Pausar ante preguntas|Pause on questions
+Avisar de instrucciones opuestas|Warn about opposite instructions
+Personalizar|Customize
+Anterior|Previous
+Siguiente|Next
+Versiones|Versions
+Usar respuesta en otro chat|Use reply in another chat
+Prioridad entre chats|Chat priority
+Baja|Low
+Alta|High
+Urgente|Urgent
+Todas las colas|All queues
 Ajustes y herramientas|Settings and tools
 + Nuevo mensaje|+ New message
 Nuevo mensaje|New message
@@ -191,7 +204,7 @@ Supervisión y copias|Monitoring and backups`.split('\n').map(l=>l.split('|')));
  document.documentElement.lang='en';
  const ui='button,h1,h2,h3,label,label span,summary,nav a,header a,small,option,#summary,.subtitle,.cq-phase span,.empty h2,.batch>span,.step-head strong,#command-list strong';
  function translate(root){
-  if(root.nodeType!==1||root.closest('#library,#md-content,#preview,#prompt-list,#merge-output,#project-filter,#destination,#chats,#after,#extra,#archive-list,.cq-file,#profile-title,.conversation-title,h3[id],textarea'))return;
+  if(root.nodeType!==1||root.closest('#board,#versions-list,#library,#md-content,#preview,#prompt-list,#merge-output,#project-filter,#destination,#chats,#after,#extra,#archive-list,.cq-file,#profile-title,.conversation-title,h3[id],textarea'))return;
   if(root.matches(ui))for(const n of root.childNodes)if(n.nodeType===3&&n.data.trim()){
    const t=n.data.trim(),value=tr(t);if(value!==t)n.data=n.data.replace(t,()=>value);
   }

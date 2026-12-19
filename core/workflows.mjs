@@ -81,6 +81,11 @@ export function batch(s,p,now){
   }else if(['move','copy'].includes(p.action)){
    if(j.flow||j.recurrence||j.link||j.run||j.boundReply||j.after||s.jobs.some(x=>x.link?.previous===j.id))throw Error('Revisa primero los enlaces de la secuencia.');
    const copy=addJob(s,{target:c,text:j.text,files:j.files,model:j.model,options:j.options},now);
+   if(j.account&&c.account&&c.account!==j.account)throw Error('El destino pertenece a otra cuenta.');
+   if(j.account)copy.account=j.account;
+   if(j.expiresAt)copy.expiresAt=j.expiresAt;
+   copy.doc=j.doc||null;
+   if(p.action==='move'&&j.versions)copy.versions=j.versions;
    copy.notBefore=j.notBefore||0;
    if(p.action==='move'){s.conversations[j.conversationId].interrupted=true;s.jobs.splice(s.jobs.indexOf(j),1);}
   }else throw Error('Acción desconocida.');

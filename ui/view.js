@@ -78,7 +78,7 @@
       if (!map.has(c.id)) map.set(c.id,{conversation:c,all:[],jobs:[]});
       const g=map.get(c.id);g.all.push(j);
       const match=!needle || normalize([c.title,c.project,j.text,...(j.files||[]).map(f=>f.name)].join('\n')).includes(needle);
-      const filter=mode==='all' || (mode==='paused' && (state.paused||c.paused)) || (mode==='review' && ['held','error','uncertain'].includes(j.status));
+      const filter=mode==='all' || (mode==='paused' && (state.paused||c.paused)) || (mode==='review' && (['held','error','uncertain'].includes(j.status)||j.expiresAt<=Date.now()||j.conflict||c.question));
       if ((match && filter) || keep.has(j.id)) g.jobs.push(j);
     }
     return [...map.values()].filter(g=>g.jobs.length);
@@ -217,12 +217,13 @@
       v.send=act('Enviar ahora',()=>move(null,true),'send');
       const moves=el('div',undefined,'cq-moves');moves.hidden=true;v.moves=moves;
       v.up=act('Subir',()=>move(v.prev));v.down=act('Bajar',()=>move(v.next));
-      moves.append(v.up,v.down);read.append(moves);
+      const quickEdit=act('Editar texto',()=>v.edit.click());
+      moves.append(v.up,v.down,quickEdit);read.append(moves);
       number.setAttribute('aria-expanded','false');
       number.onclick=()=>{moves.hidden=!moves.hidden;number.setAttribute('aria-expanded',String(!moves.hidden));};
       node.oncontextmenu=e=>{
-        if(e.target.closest('input,textarea,button')||getSelection()?.toString()||number.disabled)return;
-        e.preventDefault();number.click();
+        if(e.target.closest('input,textarea,button')||getSelection()?.toString()||v.edit.hidden)return;
+        e.preventDefault();if(number.disabled)moves.hidden=!moves.hidden;else number.click();
       };
       number.onkeydown=e=>{
         if(!e.altKey||!['ArrowUp','ArrowDown'].includes(e.key))return;
@@ -384,7 +385,7 @@
         const before=new Map([...views.values()].map(v=>[v.node,v.position]));
         const nodes=[];
         for(const [index,j] of shown.entries()) {let v=views.get(j.id);if(!v){v=make(j);views.set(j.id,v);}v.missing=!present.has(j.id);updateView(v,j,ctx.positions?.get(j.id)??index,ctx);nodes.push(v.node);}
-        for(const [id,v] of views)if(!nodes.includes(v.node)){resize.unobserve(v.message);v.node.remove();views.delete(id);}
+        const liveNodes=new Set(nodes);for(const [id,v] of views)if(!liveNodes.has(v.node)){resize.unobserve(v.message);v.node.remove();views.delete(id);}
         sync(container,nodes);
         if(!matchMedia('(prefers-reduced-motion: reduce)').matches)for(const v of views.values()){
           const old=before.get(v.node);

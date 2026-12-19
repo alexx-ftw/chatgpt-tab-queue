@@ -51,13 +51,16 @@
    }
   }
  }
- $('queues').addEventListener('dragstart',e=>{drag=e.target.closest('[data-job-id]')?.dataset.jobId;});
+ $('queues').addEventListener('dragstart',e=>{drag=e.target.closest('.cq-number')?.closest('[data-job-id]')?.dataset.jobId;});
  $('queues').addEventListener('dragend',()=>{drag=null;});
  $('queues').addEventListener('dragover',e=>{if(drag&&e.target.closest('[data-conversation-id]'))e.preventDefault();});
  $('queues').addEventListener('drop',e=>{
   const id=e.target.closest('[data-conversation-id]')?.dataset.conversationId;
   if(!id||!drag)return;e.preventDefault();
-  if(id!==state.jobs.find(j=>j.id===drag)?.conversationId)apply('move',[drag],id);
+  if(id!==state.jobs.find(j=>j.id===drag)?.conversationId){
+   const ids=selected.has(drag)?[...selected]:[drag];
+   apply('move',ids,id);
+  }
   drag=null;
  });
  $('recent').onclick=async()=>{

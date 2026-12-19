@@ -42,6 +42,19 @@ v0.5.1 database/client modules. It is a data-transfer tool, not an updater.
 Transfer files contain private data: never upload them to this repository.
 The transfer screen currently caps total attachment data at 256 MiB.
 
+## v1.4.0 · Revisión y control de envíos
+
+- En **Ajustes y herramientas**, activa **Pausar ante preguntas** para revisar el último turno de los chats estándar antes de enviar. Una pregunta final, una solicitud de confirmación reconocida o una respuesta ilegible detienen esa cola. Reanuda el chat individual para aceptar ese turno. Reanudar todo conserva las pausas por pregunta. El detector local en español e inglés puede equivocarse y no interpreta el significado completo.
+- **Avisar de instrucciones opuestas** señala pares sencillos como «Publica el informe» y «No publiques el informe». Solo avisa. Ambos detectores son opcionales y funcionan sin servicios externos.
+- Elige prioridad baja, normal, alta o urgente en **Perfil**. El orden se aplica cuando hay un límite de conversaciones simultáneas. Arrastra el número de un pendiente a otro chat para moverlo con confirmación, junto con los demás seleccionados si forma parte del grupo. El menú contextual permite editar.
+- **Caducidad** establece 15 minutos, 1, 4 o 24 horas desde ahora. El pendiente vencido conserva su lugar e impide adelantar los siguientes. Renueva o quita el plazo para continuar. Si caducó durante una preparación, revisa el borrador y reintenta antes de cambiar el plazo.
+- **Deshacer** recupera la última operación compatible de orden, fusión o lote durante 60 segundos (15 para retiradas). Solo está disponible mientras las colas afectadas sigan intactas, sin intentos activos y con una instantánea de hasta tres millones de caracteres. Las colas recuperadas quedan pausadas. Vaciar toda la cola sigue siendo irreversible.
+- **Versiones** ofrece hasta cinco textos previos de cada pendiente editado, de hasta 100 000 caracteres por versión. No restaura adjuntos ni formato enriquecido. Las versiones y la instantánea para deshacer se excluyen de la exportación.
+- **Tablero** agrupa chats por estado y permite abrirlos. **Usar respuesta en otro chat** lee la última respuesta verificable de una única pestaña abierta y prepara un nuevo borrador. Revisa el contenido y elige el destino. Las dependencias entre colas siguen disponibles en el planificador.
+- Los atajos para encolar y abrir comandos admiten Ctrl o Alt, opcionalmente Mayús, con una letra, número o Enter. Algunos atajos los reserva el navegador. Tab conserva su función de aceptación de sugerencias. El gestor registra la última consulta manual de actualizaciones y la versión comunicada por el navegador cuando está disponible.
+- El gestor agrupa notificaciones cercanas y muestra progreso por conversación. Con más de 120 mensajes y más de cinco chats muestra un pendiente por chat hasta expandirlo. La búsqueda recorre toda la cola y la lista se pagina en bloques de 40.
+- Se amplía la detección del editor y la protección frente a avisos de cuota durante la preparación. El navegador controla la suspensión de pestañas y las comprobaciones de actualizaciones.
+
 ## v1.3.0 · Control de la cola y recuperación
 
 - El orden secuencial sigue activo por defecto. En **Todas las colas**, selecciona varios mensajes de un chat y usa **Fusionar** o **Híbrido**. Comprueba los textos y el número de envíos antes de aplicar. El modo híbrido separa adjuntos, pasos enlazados, formato enriquecido y algunas dependencias detectadas por palabras clave. Revisa siempre el significado. Reducir los envíos no garantiza un ahorro de cuota.

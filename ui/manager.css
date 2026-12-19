@@ -99,3 +99,16 @@ button,.button-link{font:13px/1.35 var(--q-font);display:inline-flex;align-items
 #merge-output pre,#preview-text{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--soft);border-radius:10px;padding:12px}
 #merge-output,#event-list,#other-hits{max-height:52vh;overflow:auto}
 .studio-nav{align-items:center}
+.review-tools,.review-row,.page-nav{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:6px 0}
+.review-tools{justify-content:flex-end}.page-nav{justify-content:center}
+.review-row :is(select,button),.review-tools button,.page-nav button{background:transparent;color:var(--muted);font:12px var(--q-font);border:1px solid var(--line);border-radius:8px;min-height:26px;padding:3px 8px;max-width:100%}
+.review-row small,#undo-change{color:var(--warning);overflow-wrap:anywhere}
+.conversation-title progress{accent-color:#18a687;height:5px;width:min(180px,100%);display:block;margin-top:5px}
+#versions-list pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:14rem;overflow:auto}
+#board{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));gap:10px;margin-bottom:16px}
+#board>div{background:var(--soft);border:1px solid var(--line);border-radius:14px;padding:10px;display:flex;gap:6px;flex-direction:column;max-height:330px;overflow:auto}
+#board strong{font-size:12px;padding:4px 2px}
+#board button{height:auto;white-space:normal;overflow-wrap:anywhere;text-align:left;justify-content:flex-start;flex:none}
+#board>div:nth-child(3) strong{color:var(--warning)}
+#board>div:nth-child(4) strong{color:#18a687}
+#board[hidden],.review-row[hidden],.page-nav[hidden],.conversation-title progress[hidden]{display:none}
