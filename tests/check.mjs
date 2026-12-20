@@ -1,6 +1,7 @@
 import {readFileSync,existsSync,readdirSync,statSync} from 'node:fs';import {join,resolve} from 'node:path';import {execFileSync} from 'node:child_process';import assert from 'node:assert/strict';
 const base=new URL('..',import.meta.url).pathname;
 const manifest=JSON.parse(readFileSync(join(base,'manifest.json')));
+assert.equal(manifest.version,JSON.parse(readFileSync(join(base,'package.json'))).version,'Keep the browser and package versions in sync');
 assert.equal(manifest.manifest_version,3);
 assert.equal(manifest.version_name,undefined,'Avoid stale browser labels: display the numeric manifest version directly');
 assert.deepEqual(manifest.host_permissions,['https://chatgpt.com/*']);
