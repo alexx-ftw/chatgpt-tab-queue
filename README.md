@@ -42,6 +42,10 @@ v0.5.1 database/client modules. It is a data-transfer tool, not an updater.
 Transfer files contain private data: never upload them to this repository.
 The transfer screen currently caps total attachment data at 256 MiB.
 
+## v1.7.2 · Actualización automática
+
+Si dos comprobaciones coinciden, la extensión solo solicita una recarga. Si la recarga falla, puede volver a intentarlo.
+
 ## v1.7.1 · Protección del orden y de las copias
 
 Los nodos relacionados mantienen su orden dentro de cada chat. Las respuestas actualizan la revisión que usan las copias automáticas. Los cambios de otra ventana se detectan antes de guardar diseños y variables. Recuperar mensajes e importar una cola son operaciones mutuamente excluyentes. Si falta un nodo, revisa la retirada o cancela el flujo. Antes de volver manualmente a una versión anterior a 1.7, cancela los flujos paralelos. La 1.6 desconoce sus dependencias.
