@@ -257,7 +257,16 @@ globalThis.CQPage = function CQPage(args) {
   // count, so copying that count would silently lose the actual comments.
   const REMOVE_ANNOTATIONS=/^(?:remove annotations? attachment|(?:quitar|eliminar|retirar) (?:el )?adjunto de anotaciones)$/i;
   function annotationPillCount(pill){
-    const m=words(pill.textContent).match(/^([1-9]\d*) (?:annotations?|anotaci[oó]n|anotaciones)$/i);
+    // Rich annotation chips include a truncated preview after the accessible count.
+    // Only the verified popover may supply the excerpt and comment.
+    let label=pill.textContent;
+    if(pill.getAttribute('data-annotation-attachment')==='true'&&pill.hasAttribute('aria-labelledby')){
+      const ids=words(pill.getAttribute('aria-labelledby')).split(' ');
+      const counters=[...pill.querySelectorAll('span[id]')].filter(e=>e.id===ids[0]);
+      if(counters.length!==1||!counters[0].classList.contains('sr-only'))return null;
+      label=counters[0].textContent;
+    }
+    const m=words(label).match(/^([1-9]\d*) (?:annotations?|anotaci[oó]n|anotaciones)$/i);
     if(!m)return null;
     const count=Number(m[1]);return Number.isSafeInteger(count)&&count<=10000?count:null;
   }
