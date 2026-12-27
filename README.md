@@ -42,6 +42,10 @@ v0.5.1 database/client modules. It is a data-transfer tool, not an updater.
 Transfer files contain private data: never upload them to this repository.
 The transfer screen currently caps total attachment data at 256 MiB.
 
+## v1.7.3 · Anotaciones con vista previa
+
+Tab reconoce el contador accesible cuando ChatGPT muestra también el comentario y una cita abreviada. La cola sigue leyendo el contenido completo del desplegable. Si no puede verificarlo, conserva el borrador.
+
 ## v1.7.2 · Actualización automática
 
 Si dos comprobaciones coinciden, la extensión solo solicita una recarga. Si la recarga falla, puede volver a intentarlo.

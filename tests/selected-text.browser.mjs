@@ -302,6 +302,35 @@ try{
   await s.page.locator('[aria-label="Remove annotations attachment"]').click();await s.editor.focus();await s.editor.press('Tab');await s.page.waitForTimeout(750);assert.equal(await s.iso('__state.jobs.length'),2);assert.equal(await s.iso('__state.jobs[1].text'),'New draft');assert.equal((await s.editor.innerText()).trim(),'');
  });
  const notesText=(notes,request='',selections=[])=>'# Annotated context:\n\n'+notes.map((n,i)=>'## Note '+(i+1)+'\n\n'+n.text.split('\n').map(l=>'> '+l).join('\n')+(n.comment===undefined?'':'\n\nComment:\n\n'+n.comment)).join('\n\n')+'\n\n'+(selections.length?quote(selections,request):'## Request:\n\n'+request);
+ await run('rich annotation preview cannot impersonate a missing counter',async s=>{
+  await draft(s,'Keep the draft');
+  await s.page.evaluate(()=>{
+   addAnnotations([{text:'Example'}]);
+   const p=document.querySelector('[data-composer-attachment-pill]');
+   p.dataset.annotationAttachment='true';
+   p.setAttribute('aria-labelledby','missing preview');
+   p.innerHTML='<span id="preview">1 annotation</span>';
+  });
+  await s.editor.press('Tab');
+  await s.page.locator('#cq2-notice').waitFor({state:'visible'});
+  assert.equal(await s.iso('__state.jobs.length'),0);
+  assert.equal(await s.page.evaluate('annotationRemovals'),0);
+  assert.equal(await s.editor.innerText(),'Keep the draft');
+ });
+ await run('rich annotation pill uses labelled count and complete dialog content',async s=>{
+  const notes=[{text:'Complete excerpt beyond the preview',comment:'Compare'}];
+  await s.page.evaluate(n=>{
+   addAnnotations(n);
+   const p=document.querySelector('[data-composer-attachment-pill]');
+   p.dataset.annotationAttachment='true';
+   p.setAttribute('aria-labelledby','_r_h1_ _r_h2_');
+   p.innerHTML='<span class="sr-only" id="_r_h1_">1 annotation</span><span id="_r_h2_"><span>Compare</span><span>“Complete excerpt…”</span></span>';
+  },notes);
+  await s.editor.focus();
+  assert.equal(await s.iso('CQPage({cmd:"inspect"}).attachments.annotationCount'),1);
+  const j=await tab(s,notesText(notes));
+  assert.equal(j.text,notesText(notes));assert.equal(await s.page.evaluate('annotationRemovals'),1);
+ });
  await run('annotation-only queue captures two complete ordered notes and removes the native card only after persistence',async s=>{
   const notes=[{text:'First excerpt\n  preserved indentation'},{text:'Second excerpt'}];await s.page.evaluate(n=>addAnnotations(n),notes);await s.editor.focus();const j=await tab(s,notesText(notes));
   assert.equal(j.files.length,0);assert.equal(j.doc,null);assert.equal(await s.page.evaluate('annotationRemovals'),1);assert.deepEqual(await s.page.evaluate('annotationClicks'),{open:2,close:1,edit:0,delete:0});assert.equal(await s.page.locator('[data-composer-attachment-pill]').count(),0);assert.equal(await s.page.locator('[role=dialog]').count(),0);assert.equal(await s.iso('__calls.includes("FILE_BEGIN")'),false);
