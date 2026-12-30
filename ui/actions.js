@@ -81,7 +81,7 @@
    if(!entries.length)out.textContent='Sin mensajes recuperables.';
    for(const item of entries){
     const row=make('div',(item.sent?'Enviado':'Retirado')+' · '+item.title+' · '+item.text+' · '+item.files+' adjuntos ');
-    const b=make('button','Restaurar en pausa');row.append(b);
+    const b=make('button','Restaurar para revisar');row.append(b);
     b.onclick=async()=>{try{await rpc('RESTORE',{id:item.id});row.remove();await refresh();}catch(e){report(e);}};
     out.append(row);
    }

@@ -52,13 +52,10 @@
    let block=node.querySelector('.more-controls');
    if(!block){
     block=make('div','');block.className='more-controls';
-    const profile=make('button','Perfil'),pause=make('button','Pausar después del siguiente');
+    const profile=make('button','Perfil');
     profile.onclick=()=>show(state.conversations[cid]);
-    pause.onclick=attempt(()=>send({cid,action:'pauseAfter',enabled:!state.conversations[cid].pauseAfter}));
-    block.append(profile,pause);node.querySelector('.conversation-head').after(block);
+    block.append(profile);node.querySelector('.conversation-head').after(block);
    }
-   const pause=block.lastElementChild;pause.setAttribute('aria-pressed',String(!!c.pauseAfter));
-   CQView.text(pause,c.pauseAfter?'Cancelar pausa programada':'Pausar después del siguiente');
    for(const row of node.querySelectorAll('[data-job-id]')){
     const id=row.dataset.jobId,j=state.jobs.find(x=>x.id===id);
     let select=row.querySelector('.snooze');

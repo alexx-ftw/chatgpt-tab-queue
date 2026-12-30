@@ -18,7 +18,6 @@ Pendientes|Pending
 En curso|In progress
 Revisar|Review
 Editar texto|Edit text
-Pausar ante preguntas|Pause on questions
 Avisar de instrucciones opuestas|Warn about opposite instructions
 Personalizar|Customize
 Anterior|Previous
@@ -97,8 +96,6 @@ Planificar pendiente|Plan message
 Posponer…|Snooze…
 Perfil|Profile
 Proyecto|Project
-Pausar después del siguiente|Pause after next send
-Cancelar pausa programada|Cancel scheduled pause
 Aceptar nuevo contexto|Accept new context
 Agrupa chats con el mismo nombre|Group chats under the same name
 Modelo para nuevos mensajes del gestor|Default model for new manager messages

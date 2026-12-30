@@ -26,7 +26,7 @@ export function reviewAction(s,p,now){
   if(p.minutes)j.expiresAt=now+p.minutes*60000;else delete j.expiresAt;
  }else if(p.action==='restore'){
   const prior=j.versions?.[p.index];if(!prior||prior.at!==p.at)throw Error('Versión no disponible.');
-  version(j);j.text=prior.text;j.doc=null;c.paused=true;c.reason='Versión restaurada. Comprueba el mensaje antes de continuar.';
+  version(j);j.text=prior.text;j.doc=null;j.status='held';j.reason='Versión restaurada. Comprueba el mensaje antes de enviarlo.';
  }else throw Error('Acción no disponible.');
  j.editRevision=p.revision+1;
 }
@@ -68,7 +68,7 @@ export function restoreChange(s,token,now){
  s.jobs=result.concat(others.slice(n));
  s.removals=(s.removals||[]).filter(r=>!ids.has(r.job.id));
  for(const id of u.lanes){
-  const c=s.conversations[id];c.interrupted=u.flags[u.lanes.indexOf(id)];c.paused=true;c.reason='Cambio deshecho. Revisa antes de reanudar.';
+  const c=s.conversations[id];c.interrupted=u.flags[u.lanes.indexOf(id)];
  }
  delete s.undoChange;
 }

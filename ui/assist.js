@@ -47,7 +47,6 @@
   for(const key of ['localDrafts','channel'])$(key).checked=!!s.settings[key];
   $('local-list').hidden=!s.settings.localDrafts;
   if(!s.settings.localDrafts&&dialog.open)dialog.close();
-  $('decisionsOnly').disabled=!s.settings.questions;
   $('delay').value=String(s.settings.delay||0);
   if(!s.settings.channel)$('channel-info').textContent='';
   else if(!$('channel-info').textContent)rpc('UPDATE_INFO').then(CQChannel).catch(report);

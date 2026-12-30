@@ -78,7 +78,7 @@ async function publicState(tabId){
  if(s.settings.contradictions)for(const cid of new Set(s.jobs.map(j=>j.conversationId)))
   for(const id of conflicts(s.jobs.filter(j=>j.conversationId===cid)))warnings.add(id);
  for(const j of s.jobs){delete j.account;j.versionCount=j.versions?.length||0;delete j.versions;if(warnings.has(j.id))j.conflict=true;}
- return {...s,metrics,stalled,removals:undefined,conversations:Object.fromEntries(Object.entries(s.conversations).map(([id,{editPause,editReceipts,...c}])=>[id,{...c,waiting:c.waiting?{...c.waiting,chain:chainInfo(c.waiting),flow:undefined,recurrence:undefined}:null,editing:editPause?.sessions.length||0,editResume:editPause?editPause.resume!==false:null}])),jobs:s.jobs.map(({doc,attempt,flow,recurrence,...j})=>({...j,chain:chainInfo({flow,recurrence}),text:j.text.slice(0,40000),truncated:j.text.length>40000,attempt:attempt?{stage:attempt.stage,progress:attempt.progress}:null})),
+ return {...s,metrics,stalled,removals:undefined,conversations:Object.fromEntries(Object.entries(s.conversations).map(([id,{editPause,editReceipts,...c}])=>[id,{...c,waiting:c.waiting?{...c.waiting,chain:chainInfo(c.waiting),flow:undefined,recurrence:undefined}:null,editing:editPause?.sessions.length||0}])),jobs:s.jobs.map(({doc,attempt,flow,recurrence,...j})=>({...j,chain:chainInfo({flow,recurrence}),text:j.text.slice(0,40000),truncated:j.text.length>40000,attempt:attempt?{stage:attempt.stage,progress:attempt.progress}:null})),
    helpers:Object.fromEntries(Object.entries(helpers).map(([cid,h])=>[cid,{tabId:h.tabId,conversationId:cid}])),helper:null,
    draftBackups:Object.fromEntries(Object.entries(s.draftBackups||{}).map(([token,d])=>[token,{token,conversationId:d.conversationId,createdAt:d.createdAt,active:s.jobs.some(j=>j.attempt?.token===token&&['preparing','submitting'].includes(j.status))}])),
    isHelper:false};
@@ -331,6 +331,7 @@ async function handle(m,sender){
   }
   case 'STUDIO':{
    if(!who.ui)throw Error('Abre el gestor.');
+   if(m.action==='stop'){await coordinator.stopChain(m.id);schedule();return true;}
    const {result}=await coordinator.change(s=>studioRequest(s,m,Date.now()));
    if(m.at>Date.now())await chrome.alarms.create('queue-planned-'+crypto.randomUUID(),{when:m.at}).catch(()=>{});
    schedule();return result;
@@ -482,8 +483,7 @@ async function handle(m,sender){
     if(!entry)throw Error('Ya no está disponible.');
     const j=entry.job,c=s.conversations[s.aliases[j.conversationId]||j.conversationId];
     if(!c||c.isNew||c.editPause||s.jobs.some(x=>x.conversationId===c.id&&['preparing','submitting'].includes(x.status)))throw Error('Espera a que el destino esté disponible.');
-    addJob(s,{target:c,text:j.text,files:j.files,model:j.model,options:j.options});
-    c.paused=true;c.reason='Mensaje restaurado. Revisa antes de reanudar.';
+    addJob(s,{target:c,text:j.text,files:j.files,model:j.model,options:j.options,hold:true}).reason='Mensaje restaurado para revisión.';
     s.removals.splice(s.removals.indexOf(entry),1);
    });return true;
   }
@@ -549,7 +549,7 @@ async function handle(m,sender){
   case 'EDIT':return coordinator.change(s=>{const j=s.jobs.find(j=>j.id===m.id);if(!j||!['queued','held','error'].includes(j.status))throw Error('Ese mensaje ya se está enviando.');if(typeof m.text!=='string'||m.text.length>2000000||(!m.text.trim()&&!j.files.length))throw Error('Texto inválido.');if(j.text!==m.text)version(j);j.text=m.text;j.doc=null;j.editRevision=(j.editRevision||0)+1;});
   case 'SETTINGS':return coordinator.change(s=>{
    if(who.ui){
-    for(const k of ['globalSearch','loopGuard','decisionsOnly','focusMode','questions','contradictions','minimal','titles','monitor','recovery','archive','compact','floating','badges','duplicates'])if(typeof m[k]==='boolean')s.settings[k]=m[k];
+    for(const k of ['globalSearch','focusMode','contradictions','minimal','titles','monitor','recovery','archive','compact','floating','badges','duplicates'])if(typeof m[k]==='boolean')s.settings[k]=m[k];
     if([0,5,10,30].includes(m.delay)){
      s.settings.delay=m.delay;for(const j of s.jobs)delete j.grace;
     }
@@ -567,9 +567,6 @@ async function handle(m,sender){
    if(typeof m.preserveModel==='boolean')s.settings.preserveModel=m.preserveModel;});
   case 'OPEN_MANAGER':await chrome.tabs.create({url:chrome.runtime.getURL('ui/manager.html')+(m.search?'#search':'')});return true;
   case 'OPEN_CHAT':{const s=await store.getState(),id=s.aliases[m.conversationId]||m.conversationId,c=s.conversations[id];if(!c)throw Error('Conversación no encontrada.');await chrome.tabs.create({url:c.url});return true;}
-  case 'MANUAL_STOP':{
-   const s=await store.getState();const id=m.conversationId;if(s.conversations[id])await coordinator.pause(id);return true;
-  }
   default:throw Error('Operación de cola desconocida.');
  }
 }
@@ -615,7 +612,7 @@ chrome.runtime.onInstalled.addListener(details=>{
     const ids=s.jobs.map(j=>j.id),original=structuredClone(s);
     recoverAfterUpdate(s);
     if(ids.length!==s.jobs.length||ids.some((id,i)=>s.jobs[i].id!==id)){
-     Object.assign(s,original);s.paused=true;s.reason='Revisa la cola tras la actualización.';
+     Object.assign(s,original);for(const j of s.jobs)if(j.status==='queued'){j.status='held';j.reason='Revisa este mensaje tras la actualización.';}
     }
    });
   }await store.cleanOrphans();await reattachPages(chrome);await changed();schedule();})().catch(console.error);

@@ -1,12 +1,13 @@
+import {cancelChain} from './flows.mjs';
 import {gate,cutoff,exhausted} from './run.mjs';
-import {flowMark,isDecision,waitGrace} from './assist.mjs';
-import {asks,reversible} from './review.mjs';
+import {waitGrace} from './assist.mjs';
+import {reversible} from './review.mjs';
 import {logChanges,mismatch} from './control.mjs';
 import {nextStep} from './flows.mjs';
 import {schedulePlan,available,readyAfter,stopReason} from './workflows.mjs';
 import {resolveReply} from './plans.mjs';
-import {beginQueueEdit,endQueueEdit,hasEdits,retainPause,abandonTabEdits,abandonOwnerEdits,uiEditOwners,missingUIEditOwners,acknowledgeQueueEdit,EDIT_REASON} from './editing.mjs';
-import {canonical,addJob,markPreparing,markSubmitting,acknowledge,confirmedReceipt,confirmDelivered as confirmDeliveredState,ACK_TIMEOUT_REASON,reconcileWait,clearQueue,targetFromURL,migrateState} from './model.mjs';
+import {beginQueueEdit,endQueueEdit,hasEdits,abandonTabEdits,abandonOwnerEdits,uiEditOwners,missingUIEditOwners,acknowledgeQueueEdit} from './editing.mjs';
+import {dispatchQueue,canonical,addJob,markPreparing,markSubmitting,acknowledge,confirmedReceipt,confirmDelivered as confirmDeliveredState,ACK_TIMEOUT_REASON,reconcileWait,clearQueue,targetFromURL,migrateState} from './model.mjs';
 
 /** Durable per-conversation lanes; browser waits in A never block B. io is the only browser dependency (also used by tests). */
 export function createCoordinator({store,io}) {
@@ -31,7 +32,7 @@ export function createCoordinator({store,io}) {
   const find=(s,id)=>s.jobs.find(j=>j.id===id);
   async function live(id,status=null){const s=await store.getState(),j=find(s,id);return j&&(!status||j.status===status)&&!s.paused&&!s.conversations[j.conversationId]?.paused?j:null;}
   async function fail(id,reason,uncertain=false){
-    const {result:j}=await change(s=>{const x=find(s,id);if(!x)return null;x.status=uncertain?'uncertain':'error';x.reason=String(reason).slice(0,600);const c=s.conversations[x.conversationId];retainPause(c);if(!c.paused||!c.reason||c.reason===EDIT_REASON)c.reason=x.reason;c.paused=true;return x;});
+    const {result:j}=await change(s=>{const x=find(s,id);if(!x)return null;x.status=uncertain?'uncertain':'error';x.reason=String(reason).slice(0,600);const c=s.conversations[x.conversationId];if(!c.paused)c.reason=x.reason;return x;});
     if(j){
       if(j.attempt)try{await io.sendTab(j.attempt.tabId,{channel:'cq2',type:'CANCEL_UPLOAD',token:j.attempt.token});}catch{}
       await endGuards(j);
@@ -80,6 +81,14 @@ export function createCoordinator({store,io}) {
     if(!job.attempt)return;
     try{await io.sendTab(job.attempt.tabId,{channel:'cq2',type:'CANCEL_UPLOAD',token:job.attempt.token});}catch{}
     await endGuards(job);
+  }
+  async function stopChain(id){
+    const {result}=await change(s=>{
+      const preparing=s.jobs.filter(j=>j.status==='preparing'&&(j.flow?.id===id||j.chainId===id));
+      cancelChain(s,id);
+      return preparing;
+    });
+    for(const job of result)await tidy(job);
   }
   async function plan(p,uploaded){
     const {result}=await change(s=>{
@@ -158,7 +167,7 @@ export function createCoordinator({store,io}) {
     enterMaintenance(scope);try{
     const {result:j}=await change(s=>{const index=s.jobs.findIndex(j=>j.id===id);if(index<0)return null;const j=s.jobs[index];s.jobs.splice(index,1);
       s.conversations[j.conversationId].interrupted=true;s.cancelEpoch=(s.cancelEpoch||0)+1;
-      if(['submitting','uncertain'].includes(j.status)){retainPause(s.conversations[j.conversationId]);s.conversations[j.conversationId].paused=true;s.conversations[j.conversationId].reason='Se retiró un posible envío. Revisa antes de reanudar.';}
+      if(['submitting','uncertain'].includes(j.status)){const c=s.conversations[j.conversationId];if(!c.paused)c.reason='Se retiró un posible envío. Comprueba el historial.';}
       for(const h of Object.values(s.helpers||{}))if(h.jobId===j.id)h.jobId=null;return j;});
     if(j){await tidy(j);await deleteUnreferenced([j]);}return !!j;
     }finally{leaveMaintenance(scope);}
@@ -171,7 +180,7 @@ export function createCoordinator({store,io}) {
     }finally{leaveMaintenance(scope);}
   }
   async function pause(conversationId=null){
-    const {result:preparing}=await change(s=>{const id=s.aliases[conversationId]||conversationId;if(id){const c=s.conversations[id];if(c){retainPause(c);c.paused=true;c.reason='Pausa manual';}}else{s.paused=true;s.reason='Pausa manual';}
+    const {result:preparing}=await change(s=>{const id=s.aliases[conversationId]||conversationId;if(id){const c=s.conversations[id];if(c){c.paused=true;c.reason='Pausa manual';}}else{s.paused=true;s.reason='Pausa manual';}
       for(const j of s.jobs)if(!id||j.conversationId===id)delete j.grace;
       return s.jobs.filter(j=>j.status==='preparing'&&(!id||j.conversationId===id));});
     for(const j of preparing){await tidy(j);await mutateAttempt(j.id,x=>{x.status='queued';x.attempt=null;});}
@@ -180,12 +189,6 @@ export function createCoordinator({store,io}) {
     return change(s=>{const id=s.aliases[conversationId]||conversationId;
       if(!id){s.paused=false;s.reason='';}
       for(const c of Object.values(s.conversations))if(!id||c.id===id){
-        if(hasEdits(c)){c.editPause.resume=true;c.reason=EDIT_REASON;continue;}
-        if(s.jobs.some(j=>j.conversationId===c.id&&['submitting','uncertain','error','held'].includes(j.status)))continue;
-        if(c.question){
-          if(!id&&s.jobs.some(j=>j.conversationId===c.id))continue;
-          c.approvedTurn=c.question;delete c.question;
-        }
         c.paused=false;c.reason='';c.nextCheckAt=0;
       }
     });
@@ -197,7 +200,7 @@ export function createCoordinator({store,io}) {
     await tidy({...j,status:'preparing'});
     return change(s=>{const x=find(s,id);if(!x||!['error','held'].includes(x.status))return;if(hasEdits(s.conversations[x.conversationId]))throw Error('Termina la edición antes de reintentar.');
       x.status='queued';x.reason='';x.attempt=null;
-      const c=s.conversations[x.conversationId];c.paused=false;c.reason='';c.nextCheckAt=0;});
+      const c=s.conversations[x.conversationId];if(!c.paused)c.reason='';c.nextCheckAt=0;});
   }
   async function uploadResult(id,token,error=null){
     const s=await store.getState(),j=find(s,id);
@@ -277,7 +280,7 @@ export function createCoordinator({store,io}) {
     if(!sameConfiguration(j,snap,s.settings)){await note(j.conversationId,'El modelo o las herramientas han cambiado. No se modificarán tus controles automáticamente.');return;}
     await note(j.conversationId,'');
     const backup=await io.page(j.attempt.tabId,{cmd:'capture',conversationId:j.conversationId});
-    if(s.settings.questions&&!j.attempt.steer&&j.attempt.beforeFinal!==(backup?.finalId||null))return;
+
     if(!backup?.ready||mismatch(s.conversations[j.conversationId],j,backup)||j.attempt.steer&&(!backup.canSteer||backup.text))return;
     const saved=await saveBackup(j,backup);if(!saved.result)return;
     const {result:permit}=await change(state=>{const x=find(state,j.id);if(!x||x.status!=='preparing'||x.attempt?.token!==j.attempt.token||state.paused||state.conversations[x.conversationId].paused||io.captureActive?.(x.conversationId))return null;const lane=state.conversations[x.conversationId];
@@ -327,7 +330,7 @@ export function createCoordinator({store,io}) {
     if(!await guardVisibleEditors(j))return;
     if((!c.isNew&&snap.pathId!==c.id)||(c.isNew&&(snap.pathId||(c.localId&&snap.localId!==c.localId)))){await fail(j.id,'La pestaña cambió de conversación. No se ha enviado nada.');return;}
     if((snap.lastUser?.id||null)!==a.beforeUser){await fail(j.id,'Ha aparecido otro mensaje durante la preparación. Revisa el chat antes de reintentar.');return;}
-    if(s.settings.questions&&c.kind!=='dot'&&!a.steer&&a.beforeFinal!==(snap.finalId||null)){await fail(j.id,'Cambió la respuesta durante la preparación. Comprueba el chat.');return;}
+
     if(j.boundReply&&j.boundReply.final!==snap.finalId){await fail(j.id,'Cambió la respuesta enlazada. Comprueba el chat.');return;}
     const stage=a.stage||'model';
     if(stage==='model'){
@@ -408,7 +411,7 @@ export function createCoordinator({store,io}) {
   async function lane(cid){
     let s=await store.getState(),c=s.conversations[cid];
     if(!c)return;
-    let jobs=s.jobs.filter(j=>j.conversationId===cid),h=s.helpers[cid];
+    let jobs=dispatchQueue(s,cid),h=s.helpers[cid];
     let j=jobs.find(x=>x.id===h?.jobId)||jobs.find(x=>['preparing','submitting','uncertain'].includes(x.status));
     if(!j&&!c.waiting&&jobs[0]?.status==='queued'&&gate(jobs[0],c,now())){
       const f=jobs[0].flow;
@@ -446,7 +449,7 @@ export function createCoordinator({store,io}) {
         idle.delete(previous.tabId);
         // Do not destroy a frame with a dispatched/uncertain send. Reconcile first.
         if(!observing)try{await io.releaseBackground?.(previous.tabId);}catch{}
-        s=await store.getState();c=s.conversations[cid];h=s.helpers[cid];jobs=s.jobs.filter(x=>x.conversationId===cid);
+        s=await store.getState();c=s.conversations[cid];h=s.helpers[cid];jobs=dispatchQueue(s,cid);
         j=jobs.find(x=>x.id===h.jobId)||jobs.find(x=>['preparing','submitting','uncertain'].includes(x.status));
         tab=candidate;break;
       }
@@ -476,7 +479,7 @@ export function createCoordinator({store,io}) {
         // After a click, keep the original attempt and only reconcile a receipt elsewhere.
         // Never turn a navigation into a second send or silently discard its backup.
         await change(state=>{delete state.helpers[cid];});idle.delete(h.tabId);h=null;
-        s=await store.getState();c=s.conversations[cid];jobs=s.jobs.filter(x=>x.conversationId===cid);
+        s=await store.getState();c=s.conversations[cid];jobs=dispatchQueue(s,cid);
         j=jobs.find(x=>['preparing','submitting','uncertain'].includes(x.status));
         if(j?.status==='preparing')return;
       }
@@ -555,14 +558,14 @@ export function createCoordinator({store,io}) {
           if(current?.receiptId!==w.receiptId||!current.flow?.budget||current.countedFailure)return;
           current.countedFailure=true;current.flow.budget.errors++;
           const reason=exhausted(current.flow,now());
-          if(reason){lane.paused=true;lane.reason=reason;current.finished=true;}
+          if(reason){lane.reason=reason;delete current.flow;}
         });return;
       }
       if(w.flow&&!s.paused&&!c.paused&&exhausted(w.flow,now())){
         await change(state=>{
           const lane=state.conversations[cid],current=lane?.waiting;
           if(current?.receiptId===w.receiptId&&exhausted(current.flow,now())){
-           lane.paused=true;lane.reason=exhausted(current.flow,now());current.finished=snap.state==='idle';
+           lane.reason=exhausted(current.flow,now());delete current.flow;
           }
         });return;
       }
@@ -589,7 +592,7 @@ export function createCoordinator({store,io}) {
       if(snap.lastUser?.id&&snap.lastUser.id!==w.receiptId){
         if(w.flow||w.recurrence){
           await change(state=>{const lane=state.conversations[cid];if(lane?.waiting?.receiptId===w.receiptId){
-            delete lane.waiting.flow;delete lane.waiting.recurrence;lane.paused=true;lane.reason='Secuencia cancelada al cambiar el turno del chat.';}});
+            delete lane.waiting.flow;delete lane.waiting.recurrence;lane.reason='Secuencia cancelada al cambiar el turno del chat.';}});
           return;
         }
         // A manual native message must not deadlock an otherwise finished conversation.
@@ -602,35 +605,27 @@ export function createCoordinator({store,io}) {
           const latest=await io.page(tab.id,{cmd:'inspect',conversationId:cid});
           if(!latest?.ready||mismatch(c,w,latest)||latest.pathId!==cid||latest.state!=='idle'||latest.blocked||latest.finalId!==snap.finalId||latest.lastUser?.id!==w.receiptId)return;
         }
-        const mark=reply?.text&&node?await flowMark(w.flow,reply.text):null;
         const {result:finished}=await change(state=>{
           const lane=state.conversations[cid],current=lane?.waiting;
           if(!current||current.receiptId!==w.receiptId)return false;
           if((current.flow||current.recurrence)&&(state.paused||lane.paused))return false;
           if(current.flow&&current.flow.id!==w.flow?.id)return false;
-          if(mark&&current.flow&&state.settings.loopGuard){
-            const recent=current.flow.recent||[];
-            if(recent.includes(mark)&&current.flow.reviewed!==snap.finalId){
-              current.flow.reviewed=snap.finalId;current.finished=true;
-              lane.paused=true;lane.reason='Respuesta repetida en el mismo paso. Revisa antes de reanudar el flujo.';return false;
-            }
-            current.flow.recent=[mark,...recent].slice(0,24);
-          }
           if(!reconcileWait(state,cid,snap,now()))return false;
           if(current.flow||current.recurrence){
             try{nextStep(state,current,snap,reply,now());}
             catch(err){if(current.flow?.budget&&!current.countedFailure){current.flow.budget.errors++;current.countedFailure=true;}
-             lane.waiting=current;lane.paused=true;lane.reason=exhausted(current.flow,now())||err.message;lane.interrupted=true;return false;}
+             lane.reason=exhausted(current.flow,now())||err.message;lane.interrupted=true;return false;}
           }
           return true;
         });if(!finished)return;
       }else return;
     }
-    s=await store.getState();c=s.conversations[cid];jobs=s.jobs.filter(x=>x.conversationId===cid);
+    s=await store.getState();c=s.conversations[cid];jobs=dispatchQueue(s,cid);
     if(!jobs.length){
       if(snap.state==='idle'&&snap.idleStable){if(tab.cqFrame)await io.releaseBackground?.(tab.id);await change(s=>{if(s.helpers[cid]?.tabId===tab.id)delete s.helpers[cid];});idle.delete(tab.id);}return;
     }
     const candidate=jobs[0];
+    if(c.editPause?.sessions.some(e=>e.id===candidate.id))return;
     if(maintenance||maintained.has(cid)||s.paused||c.paused||c.waiting||candidate.status!=='queued'||io.captureActive?.(cid)||io.canStart?.()===false)return;
     if(gate(candidate,c,now())){await note(cid,gate(candidate,c,now()));return;}
     if(candidate.expiresAt<=now()){await note(cid,'Mensaje caducado. Renueva el plazo o retíralo en Todas las colas.');return;}
@@ -687,30 +682,17 @@ export function createCoordinator({store,io}) {
     if(snap.attachments.count||snap.attachments.unsupported){await note(cid,'Se conservan los adjuntos y el contexto de tu borrador. La cola espera a que los envíes o retires.');return;}
     if(!sameConfiguration(candidate,snap,s.settings)){await note(cid,'El modelo o las herramientas cambiaron desde que se encoló el mensaje. No se modificarán tus controles automáticamente.');return;}
     if(!await live(candidate.id,'queued'))return;
-    const initialQuestions=s.settings.questions,turnKey=JSON.stringify([candidate.id,candidate.editRevision||0,snap.lastUser?.id,snap.finalId]);
+    const turnKey=JSON.stringify([candidate.id,candidate.editRevision||0,snap.lastUser?.id,snap.finalId]);
     if(candidate.grace?.key===turnKey&&candidate.grace.seconds===s.settings.delay&&candidate.grace.until>now()){
       io.wakeAt?.(cid,candidate.grace.until);return;
     }
-    if(s.settings.questions&&c.kind!=='dot'&&snap.lastUser?.id&&c.approvedTurn!==turnKey){
-      const answer=snap.finalId&&await io.page(tab.id,{cmd:'readReply',account:candidate.account||c.account||snap.account,conversationId:cid,beforeUser:snap.lastUser.id,finalId:snap.finalId});
-      if(!answer?.text||answer.id!==snap.finalId||asks(answer.text)&&(!s.settings.decisionsOnly||isDecision(answer.text))){
-        await change(state=>{
-          const lane=state.conversations[cid],first=state.jobs.find(x=>x.conversationId===cid);
-          if(!lane||lane.paused||state.paused||!state.settings.questions||first?.id!==candidate.id||first.status!=='queued')return;
-          lane.paused=true;lane.question=turnKey;lane.reviewAt=now();
-          lane.reason=answer?.text?'ChatGPT parece pedir una aclaración. Revisa el chat y reanuda esta cola.':'No se pudo verificar la respuesta. Revisa el chat y reanuda esta cola.';
-        });return;
-      }
-    }
-
-    let resolved=candidate.text,issue='',stop='',digest;
+    let resolved=candidate.text,issue='',stop='';
     if(candidate.link){
       const reply=await io.page(tab.id,{cmd:'readReply',account:candidate.account||c.account||snap.account,conversationId:cid,beforeUser:snap.lastUser?.id,finalId:snap.finalId});
       try{
         resolved=resolveReply(candidate,c,snap,reply);
         if(candidate.run){
-          digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(reply.text.trim().toLowerCase().replace(/\s+/g,' '))))).join('.');
-          stop=stopReason(candidate.run,reply.text,c.previousDigest?.id===candidate.run.id&&c.previousDigest.value===digest,s.settings.questions&&s.settings.decisionsOnly&&!isDecision(reply.text)||c.approvedTurn===turnKey);
+          stop=stopReason(candidate.run,reply.text);
         }
       }catch(e){issue=e.message;}
     }
@@ -718,8 +700,8 @@ export function createCoordinator({store,io}) {
 
     const transition=await change(s=>{
       const x=find(s,candidate.id);if(!x||x.status!=='queued'||s.paused||s.conversations[cid]?.paused||io.captureActive?.(cid))return;
-      if(x.conversationId!==cid||s.jobs.find(k=>k.conversationId===cid)!==x||x.editRevision!==candidate.editRevision||x.notBefore>now())return;
-      if(gate(x,s.conversations[cid],now())||!available(s,cid)||!readyAfter(s,x)||x.expiresAt<=now()||s.settings.questions!==initialQuestions)return;
+      if(s.conversations[cid].editPause?.sessions.some(e=>e.id===x.id)||x.conversationId!==cid||dispatchQueue(s,cid)[0]!==x||x.editRevision!==candidate.editRevision||x.notBefore>now())return;
+      if(gate(x,s.conversations[cid],now())||!available(s,cid)||!readyAfter(s,x)||x.expiresAt<=now())return;
       if(!stop&&!issue&&waitGrace(x,s.settings,turnKey,now())){
         s.conversations[cid].reason='Envío pendiente de confirmación automática.';return x.grace.until;
       }
@@ -728,15 +710,13 @@ export function createCoordinator({store,io}) {
       if(stop){
         const removed=s.jobs.filter(k=>k.run?.id===x.run.id);
         if(removed.some(j=>j.status!=='queued'||j.files.length||j.conversationId!==cid)){
-          s.conversations[cid].paused=true;s.conversations[cid].reason='Revisa la secuencia modificada.';return;
+          x.status='error';x.reason='Revisa la secuencia modificada.';return;
         }
         s.jobs=s.jobs.filter(k=>k.run?.id!==x.run.id);
         const lane=s.conversations[cid];lane.reason=stop;lane.completedAt=now();
-        if(stop!=='Objetivo detectado'){lane.paused=true;lane.interrupted=true;}
         return;
       }
-      if(digest)s.conversations[cid].previousDigest={id:x.run.id,value:digest};
-      if(issue){x.planBlocked=true;x.status='error';x.reason=issue;s.conversations[cid].paused=true;s.conversations[cid].reason=issue;return;}
+      if(issue){x.planBlocked=true;x.status='error';x.reason=issue;s.conversations[cid].reason=issue;return;}
       if(x.link){
         x.boundReply={user:snap.lastUser.id,final:snap.finalId};x.text=resolved;x.doc=null;delete x.link;
       }
@@ -792,7 +772,7 @@ export function createCoordinator({store,io}) {
     }
     await Promise.all(work);
   }
-  return {steer,cleanup:ids=>deleteUnreferenced([{files:ids.map(id=>({id}))}]),tick,clear,remove,plan,move,discard,undo,confirmDelivered,pause,resume,retry,uploadResult,change,emit,
+  return {steer,stopChain,cleanup:ids=>deleteUnreferenced([{files:ids.map(id=>({id}))}]),tick,clear,remove,plan,move,discard,undo,confirmDelivered,pause,resume,retry,uploadResult,change,emit,
     // Enqueue cleanup atomically, even when an EDIT_BEGIN has not committed yet.
     abandonTabEdits:tabId=>change(s=>abandonTabEdits(s,tabId)),
     reconcileUIEdits:async runtime=>{

@@ -60,11 +60,9 @@ export function available(s,id){
  for(const j of s.jobs)if(['preparing','submitting','uncertain'].includes(j.status))active.add(j.conversationId);
  return active.has(id)||active.size<limit;
 }
-export function stopReason(run,text,prior,ignoreQuestion=false){
+export function stopReason(run,text){
  const clean=text.trim().toLowerCase().replace(/\s+/g,' ');
  if(run.stop&&clean.includes(run.stop.toLowerCase().replace(/\s+/g,' ')))return 'Objetivo detectado';
- if(!ignoreQuestion&&(clean.endsWith('?')||clean.includes('¿')||/necesito (?:tu|que)|requiere (?:tu |una )?(?:confirmación|intervención)|please (?:confirm|provide)|i need (?:your|you to)|\bconfirmas\b/.test(clean)))return 'Posible solicitud de intervención';
- if(prior)return 'Respuesta repetida';
  return '';
 }
 export function batch(s,p,now){

@@ -67,11 +67,10 @@ try{
   await panel.getByRole('button',{name:'Desplegar cola'}).click();
   assert.equal(await panel.locator('.job:visible').count(),2);
  },'panel');
- await run('manager: review action visible beside error and blocked resume explained',async({page})=>{
+ await run('manager: review action visible beside error and manual resume available',async({page})=>{
   const group=page.locator('.conversation').last();
   assert.equal(await group.locator('.cq-review button:visible').innerText(),'Reintentar');
-  assert.equal(await group.getByRole('button',{name:'Reanudar esta cola'}).isDisabled(),true);
-  assert.match(await group.locator('.conversation-note').innerText(),/mensajes marcados/);
+  assert.equal(await group.getByRole('button',{name:'Reanudar esta cola'}).isDisabled(),false);
  });
  for(const mode of ['manager','panel'])await run(mode+': long previews keep expansion on refresh',async({page})=>{
   await page.evaluate('__state.jobs[0].text="Texto largo ".repeat(100);__changed()');await sleep(page);

@@ -51,13 +51,16 @@ export function validateBackup(data){
   const bytes=Uint8Array.from(atob(p.data),c=>c.charCodeAt(0)).buffer;parts.push({fileId:p.fileId,index:p.index,bytes});sums.set(p.fileId,sums.get(p.fileId)+bytes.byteLength);next.set(p.fileId,p.index+1);
  }
  for(const j of s.jobs)for(const f of j.files){if(!files.has(f.id)||files.get(f.id).size!==f.size||sums.get(f.id)!==f.size||files.get(f.id).name!==f.name)throw Error('Falta un archivo completo de la cola.');}
- migrateState(s);interruptQueueEdits(s);for(const j of s.jobs){if(j.status==='submitting'){j.status='uncertain';j.reason='Posible envío anterior a la transferencia. Comprueba el historial.';}else if(j.status==='preparing'){j.status='error';j.reason='Preparación interrumpida. El borrador se conserva.';s.conversations[j.conversationId].paused=true;}}s.paused=true;s.reason='Cola importada. Revisa los pendientes y pulsa Reanudar.';s.helpers={};s.helper=null;s.revision=(Number(s.revision)||0)+1;
+ migrateState(s);interruptQueueEdits(s);for(const j of s.jobs){if(j.status==='submitting'){j.status='uncertain';j.reason='Posible envío anterior a la transferencia. Comprueba el historial.';}else if(j.status==='preparing'){j.status='error';j.reason='Preparación interrumpida. El borrador se conserva.';}}s.helpers={};s.helper=null;s.revision=(Number(s.revision)||0)+1;
+  for(const j of s.jobs)if(j.status==='queued'){
+   j.status='held';j.reason='Mensaje importado. Comprueba el historial antes de enviarlo.';
+  }
  for(const j of s.jobs)if(s.conversations[j.conversationId].isNew){j.status='held';j.reason='Este chat nuevo no tenía URL. Recupera el mensaje desde la vista de cola.';j.sourceTabId=null;}
  return {state:s,files:[...files.values()],parts};
 }
 export async function exportBackup(automatic=false){
  const initial=await getState();
- if((!automatic&&!initial.paused)||initial.jobs.some(j=>['preparing','submitting'].includes(j.status)))throw Error('Pausa la cola y espera a que termine cualquier envío antes de exportar.');
+ if(initial.jobs.some(j=>['preparing','submitting'].includes(j.status)))throw Error('Espera a que termine el envío en curso antes de exportar.');
  const ids=new Set(initial.jobs.flatMap(j=>j.files.map(f=>f.id)));
  const total=[...new Map(initial.jobs.flatMap(j=>j.files.map(f=>[f.id,f.size]))).values()].reduce((n,size)=>n+size,0);if(total>LIMIT)throw Error('La transferencia admite hasta 256 MiB. No se ha modificado la cola.');
  if(automatic&&total>16*1024*1024)throw Error('Copia automática limitada a 16 MiB de archivos.');
@@ -100,6 +103,12 @@ async function installBackup(data){
   if(current?.removals?.length||current?.jobs?.length||Object.keys(current?.draftBackups||{}).length||Object.values(current?.conversations||{}).some(c=>c.waiting))throw Error('Importa en una instalación sin cola ni borradores guardados. No se sobrescribirá nada.');
   for(const f of incoming.files)tx.objectStore('files').put(f);
   for(const p of incoming.parts)tx.objectStore('parts').put(p);
+  incoming.state.paused=!!current?.paused;
+  incoming.state.reason=current?.reason||'';
+  for(const c of Object.values(incoming.state.conversations)){
+   c.paused=!!current?.conversations?.[c.id]?.paused;
+   c.reason=c.paused?'Pausa manual':'';
+  }
   meta.put(incoming.state,'state');await end;return incoming.state.jobs.length;
  }catch(e){try{tx.abort();}catch{}await end.catch(()=>{});throw e;}
 }

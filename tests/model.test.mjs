@@ -60,7 +60,7 @@ test('text plus files cannot ACK a text-only submission',()=>{
 });
 test('browser restart never blindly retries a possibly sent message',()=>{
  const s=newState(),j=addJob(s,payload(),1);markPreparing(s,j.id,12,{},2);markSubmitting(s,j.id,3);recoverAfterRestart(s);
- assert.equal(s.jobs[0].status,'uncertain'); assert.equal(s.conversations[A].paused,true); assert.equal(s.paused,false);
+ assert.equal(s.jobs[0].status,'uncertain'); assert.equal(s.conversations[A].paused,false); assert.equal(s.paused,false);
 });
 test('initial homepage supported as a local draft target',()=>{const t=targetFromURL('https://chatgpt.com/','draft:4:abc');assert.equal(t.id,'draft:4:abc');assert.equal(t.isNew,true);});
 test('new chat acknowledgement adopts real conversation for remaining jobs',()=>{
@@ -81,10 +81,10 @@ test('clear one conversation never removes another conversation',async()=>{
  const {clearQueue}=await import('../core/model.mjs');const s=newState();addJob(s,payload(A),1);addJob(s,payload(B),2);
  assert.equal(clearQueue(s,A).length,1);assert.equal(s.jobs[0].conversationId,B);
 });
-test('clear during a possible send leaves that conversation safety-paused',async()=>{
+test('clear during a possible send keeps the conversation running',async()=>{
  const {clearQueue}=await import('../core/model.mjs');const s=newState(),j=addJob(s,payload(),1);
  markPreparing(s,j.id,12,{},2);markSubmitting(s,j.id,3);clearQueue(s);
- assert.equal(s.conversations[A].paused,true);assert.equal(s.jobs.length,0);
+ assert.equal(s.conversations[A].paused,false);assert.equal(s.jobs.length,0);
 });
 test('enqueue request IDs are idempotent for a lost runtime response',()=>{
  const s=newState(),p={...payload(),requestId:'request-1'};

@@ -35,18 +35,18 @@ test('restart quarantines a possible send only in its conversation and preserves
  const s=newState(),j=add(s);markPreparing(s,j.id,4,{lastUser:{id:'before'}},1);markSubmitting(s,j.id,2);add(s,B);
  const attempt=structuredClone(j.attempt);recoverAfterRestart(s);
  assert.equal(s.paused,false);assert.equal(j.status,'uncertain');assert.deepEqual(j.attempt,attempt);
- assert.equal(s.conversations[A].paused,true);assert.equal(s.conversations[B].paused,false);
+ assert.equal(s.conversations[A].paused,false);assert.equal(s.conversations[B].paused,false);
  assert.throws(()=>markPreparing(s,j.id,4,{},3));assert.doesNotThrow(()=>markPreparing(s,s.jobs[1].id,8,{},3));
 });
 test('interrupted preparation and draft backups remain held for review',()=>{
  const s=newState(),j=add(s);markPreparing(s,j.id,4,{},1).attempt.localBackup={text:'borrador'};
  s.draftBackups={saved:{conversationId:A,backup:{text:'borrador'}}};const backups=structuredClone(s.draftBackups);
- recoverAfterRestart(s);assert.equal(j.status,'error');assert.equal(s.conversations[A].paused,true);
+ recoverAfterRestart(s);assert.equal(j.status,'error');assert.equal(s.conversations[A].paused,false);
  assert.equal(s.paused,false);assert.deepEqual(s.draftBackups,backups);
 });
 for(const status of ['held','error','uncertain'])test(`restart does not release ${status} messages or block an unrelated chat`,()=>{
  const s=newState(),j=add(s);j.status=status;add(s,B);recoverAfterRestart(s);
- assert.equal(j.status,status);assert.equal(s.paused,false);assert.equal(s.conversations[A].paused,true);
+ assert.equal(j.status,status);assert.equal(s.paused,false);assert.equal(s.conversations[A].paused,false);
  assert.equal(s.conversations[B].paused,false);
 });
 test('migration removes the old automatic startup pause but preserves an explicit chat pause',()=>{
@@ -60,7 +60,7 @@ test('migration removes stale automatic startup pause even with no pending messa
 test('migration of an old recovery pause never retries unconfirmed or interrupted sends',()=>{
  const s=newState(),j=add(s);markPreparing(s,j.id,4,{},1);markSubmitting(s,j.id,2);add(s,B);
  s.paused=true;s.reason=OLD;migrateState(s);
- assert.equal(s.paused,false);assert.equal(j.status,'uncertain');assert.equal(s.conversations[A].paused,true);
+ assert.equal(s.paused,false);assert.equal(j.status,'uncertain');assert.equal(s.conversations[A].paused,false);
  assert.equal(s.jobs[1].status,'queued');assert.equal(s.conversations[B].paused,false);
 });
 for(const reason of ['Pausa manual','Cola importada. Revisa los pendientes y pulsa Reanudar.','Motivo no reconocido',''])
@@ -78,5 +78,15 @@ test('upgrade repairs the legacy startup pause without changing safe queued cont
 });
 test('imported backups still require explicit review across restart',()=>{
  const s=newState();add(s);const result=validateBackup({format:'chatgpt-queue-backup',version:1,state:s,files:[],parts:[]}).state;
- const reason=result.reason;recoverAfterRestart(result);assert.equal(result.paused,true);assert.equal(result.reason,reason);
+ const reason=result.reason;recoverAfterRestart(result);assert.equal(result.paused,false);assert.equal(result.reason,reason);assert.equal(result.jobs[0].status,'held');
+});
+
+test('legacy automatic settings disappear while manual pauses survive',()=>{
+ const s=newState();add(s);add(s,B);
+ Object.assign(s.settings,{questions:true,decisionsOnly:true,loopGuard:true});
+ Object.assign(s.conversations[A],{paused:true,reason:'ChatGPT parece pedir una aclaración. Revisa el chat y reanuda esta cola.',question:'old',pauseAfter:true});
+ Object.assign(s.conversations[B],{paused:true,reason:'Pausa manual'});
+ migrateState(s);assert.equal(s.conversations[A].paused,false);assert.equal(s.conversations[B].paused,true);
+ assert.equal(s.conversations[A].pauseAfter,undefined);assert.equal(s.conversations[A].question,undefined);
+ for(const k of ['questions','decisionsOnly','loopGuard'])assert.equal(s.settings[k],undefined);
 });

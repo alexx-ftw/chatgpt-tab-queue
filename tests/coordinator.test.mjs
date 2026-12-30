@@ -112,11 +112,11 @@ test('a deferred inspector in A does not prevent later ticks from advancing B',a
  const remainingB=f.s.jobs.filter(j=>j.conversationId===B).length;
  release();await pending;assert.equal(remainingB,0);
 });
-test('upload failure ends draft guards and pauses only its own conversation',async()=>{
+test('upload failure ends draft guards and leaves queues running',async()=>{
  const f=fixture(),j=f.add(A,'file');f.add(B,'independent');
  await f.store.changeState(s=>{markPreparing(s,j.id,12,{lastUser:{id:'old'}},1).attempt.guardTabs=[4];});
  const token=f.s.jobs[0].attempt.token;await f.c.uploadResult(j.id,token,'Upload failed');
- assert.equal(f.s.conversations[A].paused,true);assert.equal(f.s.conversations[B].paused,false);
+ assert.equal(f.s.conversations[A].paused,false);assert.equal(f.s.conversations[B].paused,false);
  assert.ok(f.calls.some(x=>x[0]==='page'&&x[1]===4&&x[2]==='guardEnd'));
  assert.ok(f.calls.some(x=>x[0]==='message'&&x[2]==='CANCEL_UPLOAD'),'failed attempts must cancel an in-progress native upload');
 });
@@ -149,7 +149,7 @@ test('restart with one possibly sent message does not block or duplicate another
  const f=fixture(),j=f.add(A,'possibly sent');f.add(B,'safe pending');
  await f.store.changeState(s=>{markPreparing(s,j.id,4,{lastUser:{id:'old'}},1);markSubmitting(s,j.id,2);recoverAfterRestart(s);});
  await steps(f,26);assert.equal(f.s.jobs.length,1);assert.equal(f.s.jobs[0].status,'uncertain');
- assert.equal(f.s.conversations[A].paused,true);assert.equal(f.s.conversations[B].paused,false);
+ assert.equal(f.s.conversations[A].paused,false);assert.equal(f.s.conversations[B].paused,false);
  const sends=f.calls.filter(x=>x[0]==='page'&&['send','localSend'].includes(x[2]));
  assert.equal(sends.length,1);assert.equal(sends[0][1],8);
 });
@@ -295,7 +295,7 @@ for(const other of [true,false])test('pending condition fails closed '+(other?'o
  f.s.conversations[A].lastDelivery={jobId:'parent',receiptId:other?'different':'old'};
  const page=f.io.page;
  f.io.page=(id,args)=>args.cmd==='readReply'?{id:'old-answer',text:other?'yes':'no'}:page(id,args);
- await steps(f);assert.equal(f.s.jobs[0].status,'error');assert.equal(f.s.conversations[A].paused,true);
+ await steps(f);assert.equal(f.s.jobs[0].status,'error');assert.equal(f.s.conversations[A].paused,false);
  assert.equal(f.calls.some(x=>x[2]==='localSend'),false);
 });
 test('expired, explicitly unexecuted local send recovers without duplication',async()=>{
@@ -351,12 +351,12 @@ test('multiple destinations, counter, bounds and independent stop rules',async()
  assert.deepEqual(f.s.jobs.map(j=>j.text),['pendiente','N 1','Continúa','Continúa','N 2','Continúa','Continúa']);
  assert.equal(f.s.jobs[5].link.previous,f.s.jobs[4].id);
 });
-for(const [answer,count] of [['LISTO',1],['¿Me confirmas?',1],['Más trabajo',2]])test('sequence stops safely on '+answer,async()=>{
+for(const [answer,count] of [['LISTO',1],['¿Me confirmas?',5],['Más trabajo',5]])test('sequence respects only the configured limit and stop condition on '+answer,async()=>{
  const f=fixture();await f.c.plan(planned(A,{count:5}),[]);
  const original=f.io.page;
  f.io.page=(id,args)=>args.cmd==='readReply'?{text:answer,id:args.finalId}:original(id,args);
  await steps(f);
- for(let i=0;i<3;i++){Object.assign(f.pages.get(4),{state:'idle',finalId:'end'+i});await steps(f);}
+ for(let i=0;i<5;i++){Object.assign(f.pages.get(4),{state:'idle',finalId:'end'+i});await steps(f);}
  assert.equal(f.calls.filter(x=>x[2]==='localSend').length,count);assert.equal(f.s.jobs.length,0);
 });
 test('opt-in recovery respects quota and can click at most once per receipt',async()=>{
@@ -392,10 +392,16 @@ test('a verified completed turn triggers exactly one flow step in the other chat
  await steps(f);assert.equal(f.pages.get(8).lastUser.text,'Revisa Resumen');
  assert.equal(f.calls.filter(x=>x[2]==='localSend').length,2);
 });
-test('pause after confirmed delivery retains the second job',async()=>{
- const f=fixture();f.add();const second=f.add(A,'two');f.s.conversations[A].pauseAfter=true;
- await steps(f);assert.equal(f.s.conversations[A].paused,true);
- assert.deepEqual(f.s.jobs.map(j=>j.id),[second.id]);
+test('legacy pauseAfter never stops a second delivery',async()=>{
+ const f=fixture();f.add();f.add(A,'two');f.s.conversations[A].pauseAfter=true;
+ await steps(f);assert.equal(f.s.conversations[A].paused,false);
+ Object.assign(f.pages.get(4),{state:'idle',finalId:'next'});await steps(f);
+ assert.equal(f.calls.filter(x=>x[2]==='localSend').length,2);
+});
+for(const status of ['error','held'])test(status+' does not block the next independent message',async()=>{
+ const f=fixture(),j=f.add();j.status=status;j.reason='Needs review';f.add(A,'two');
+ await steps(f);assert.equal(f.s.conversations[A].paused,false);
+ assert.deepEqual(f.s.jobs.map(x=>x.id),[j.id]);assert.equal(f.calls.filter(x=>x[2]==='localSend').length,1);
 });
 test('identity change, missing strict identity, unexpected turn and incomplete answer prevent dispatch',async()=>{
  for(const guard of ['changed','strict','context','partial']){
@@ -417,20 +423,11 @@ test('steering needs a dedicated native action and passes the steer flag through
  f.io.page=async(id,a)=>{if(['localSend','send'].includes(a.cmd))submitted.push([a.cmd,a.steer]);return page(id,a);};
  await f.c.steer(j.id,4);assert.deepEqual(submitted,[['localSend',true]]);
 });
-test('smart pause preserves go, ignores a global resume, and allows one reviewed delivery',async()=>{
- const f=fixture(),j=f.add(A,'go'),normal=f.io.page;
- f.s.settings.questions=true;
- f.io.page=async(id,a)=>a.cmd==='readReply'?{id:'old-answer',text:'¿Eliges la primera o la segunda?'}:normal(id,a);
- await steps(f);assert.ok(f.s.conversations[A].question);assert.equal(f.s.jobs[0].id,j.id);
- await f.c.resume();await steps(f);assert.ok(f.s.conversations[A].paused);
- await f.c.resume(A);await steps(f);
+for(const reply of [null,{id:'old-answer',text:'¿Eliges la primera o la segunda?'}])test('legacy questions setting cannot pause a normal job '+!!reply,async()=>{
+ const f=fixture(),normal=f.io.page;f.add(A,'go');f.s.settings.questions=true;
+ f.io.page=async(id,a)=>a.cmd==='readReply'?reply:normal(id,a);
+ await steps(f);assert.equal(f.s.conversations[A].paused,false);
  assert.equal(f.s.jobs.length,0);assert.equal(f.calls.filter(x=>x[2]==='localSend').length,1);
-});
-test('a different answer cannot consume a previous approval',async()=>{
- const f=fixture();f.add(A,'go');f.s.settings.questions=true;
- await steps(f);assert.ok(f.s.conversations[A].paused);
- await f.c.resume(A);f.pages.get(4).finalId='changed';
- await steps(f);assert.ok(f.s.conversations[A].paused);assert.equal(f.s.jobs.length,1);
 });
 test('verified declarative final continues normally with smart pause enabled',async()=>{
  const f=fixture(),normal=f.io.page;f.add(A,'go');f.s.settings.questions=true;
@@ -457,16 +454,14 @@ test('pause during grace retains the message, then resumes with a fresh countdow
  await f.c.resume(A);await steps(f,3);assert.equal(f.s.jobs[0].status,'queued');
  await steps(f);assert.equal(f.calls.filter(x=>x[2]==='localSend').length,1);
 });
-test('a repeating flow pauses on the second identical result and resumes once',async()=>{
+test('a repeating flow continues after identical results up to the configured limit',async()=>{
  const {startFlow}=await import('../core/flows.mjs'),f=fixture();
  f.s.settings.loopGuard=true;
  startFlow(f.s,{nodes:[{url:'https://chatgpt.com/c/'+A,engine:'',effort:'',text:'Revisa',match:'',yes:1,no:0}],limit:3},100);
  const normal=f.io.page;f.io.page=(id,args)=>args.cmd==='readReply'?{id:args.finalId,text:'Sin cambios'}:normal(id,args);
  await steps(f);
  for(const id of ['one','two']){Object.assign(f.pages.get(4),{state:'idle',finalId:id});await steps(f);}
- assert.ok(f.s.conversations[A].paused);assert.match(f.s.conversations[A].reason,/repetida/);
- assert.equal(f.calls.filter(x=>x[2]==='localSend').length,2);
- await f.c.resume(A);await steps(f);assert.equal(f.calls.filter(x=>x[2]==='localSend').length,3);
+ assert.equal(f.s.conversations[A].paused,false);assert.equal(f.calls.filter(x=>x[2]==='localSend').length,3);
 });
 test('parallel nodes wait for both verified replies in reverse order and send the join once',async()=>{
  const {studioRequest}=await import('../core/flows.mjs'),f=fixture();
@@ -501,4 +496,13 @@ test('a dependent in the first chat never passes its parent or sends before the 
  assert.deepEqual(f.s.jobs[0].flow.pending,[2]);
  await f.c.resume();await steps(f);
  assert.equal(f.calls.filter(x=>x[2]==='localSend').length,3);
+});
+
+test('cancelling a preparing sequence stops its upload without pausing later work',async()=>{
+ const f=fixture(),j=f.add();j.chainId='manual-cancel';f.add(A,'Next');
+ await f.store.changeState(s=>{markPreparing(s,j.id,4,{},1);});
+ await f.c.stopChain('manual-cancel');
+ assert.equal(f.s.jobs[0].status,'held');assert.equal(f.s.conversations[A].paused,false);
+ assert.ok(f.calls.some(x=>x[2]==='CANCEL_UPLOAD'));
+ await steps(f);assert.deepEqual(f.s.jobs.map(x=>x.id),[j.id]);
 });
