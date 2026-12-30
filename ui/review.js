@@ -69,7 +69,7 @@
   versions.onclick=run(async()=>{
    const entries=await rpc('VERSIONS',{id:j.id});
    $('versions-list').replaceChildren(...entries.map((item,index)=>{
-    const card=make('section',''),b=make('button','Restaurar y pausar');
+    const card=make('section',''),b=make('button','Restaurar para revisar');
     card.append(make('small',new Date(item.at).toLocaleString()),make('pre',item.text),b);
     b.onclick=run(async()=>{await update({...base,action:'restore',index,at:item.at});$('versions').close();});return card;
    }));$('versions').showModal();

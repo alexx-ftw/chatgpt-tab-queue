@@ -1,4 +1,4 @@
-import {EDIT_REASON,hasEdits,retainPause,clearQueueEdits,interruptQueueEdits} from './editing.mjs';
+import {clearQueueEdits,interruptQueueEdits} from './editing.mjs';
 /** Pure queue transitions. All external side effects belong to background.mjs. */
 export const canonical = value => String(value ?? '').replace(/\r\n?/g,'\n').replace(/\u00a0/g,' ').trim();
 export const comparable = value => canonical(value).replace(/\s+/g,' ');
@@ -41,10 +41,22 @@ export function migrateState(s) {
     isolateInterruptedJobs(s);
     s.paused=false;s.reason='';
   }
+  s.settings??={};
+  for(const key of ['loopGuard','questions','decisionsOnly'])delete s.settings[key];
+  for(const c of Object.values(s.conversations)){
+    // Only migrate known automatic holds. Never infer consent from an unknown pause.
+    if(c.paused&&!c.editPause&&/^(Pausa después del envío confirmado\.|ChatGPT parece pedir una aclaración\.|No se pudo verificar la respuesta\. Revisa el chat|Respuesta repetida en el mismo paso\.)/.test(c.reason||'')){
+      c.paused=false;c.reason='';
+    }
+    delete c.pauseAfter;delete c.question;delete c.approvedTurn;delete c.reviewAt;
+  }
   s.version=4;
   return s;
 }
 export const pendingFor=(s,id)=>s.jobs.filter(j=>j.conversationId===(s.aliases[id]||id));
+// A capture still being saved and a click awaiting confirmation remain ordered.
+// Failed or explicitly held items never get retried by this selector.
+export const dispatchQueue=(s,id)=>pendingFor(s,id).filter(j=>j.status!=='error'&&!(j.status==='held'&&j.reason));
 export function addJob(s,p,now=Date.now()) {
   if(p?.requestId){const old=s.jobs.find(j=>j.requestId===p.requestId);if(old)return old;}
   if(!p?.target?.id||typeof p.text!=='string'||!Array.isArray(p.files)) throw Error('Mensaje de cola inválido.');
@@ -61,7 +73,7 @@ export function addJob(s,p,now=Date.now()) {
 }
 export function markPreparing(s,id,tabId,baseline,now=Date.now()) {
   const j=s.jobs.find(j=>j.id===id),c=j&&s.conversations[j.conversationId];
-  if(!j||j.status!=='queued'||(j.notBefore||0)>now||pendingFor(s,j.conversationId)[0]!==j||c.waiting||c.paused||s.paused) throw Error('Este mensaje no está listo para enviarse.');
+  if(!j||j.status!=='queued'||(j.notBefore||0)>now||dispatchQueue(s,j.conversationId)[0]!==j||c.editPause?.sessions.some(e=>e.id===id)||c.waiting||c.paused||s.paused) throw Error('Este mensaje no está listo para enviarse.');
   j.status='preparing'; j.attempt={token:crypto.randomUUID(),tabId,startedAt:now,beforeUser:baseline?.lastUser?.id||null,beforeFinal:baseline?.finalId||null};
   return j;
 }
@@ -101,7 +113,7 @@ export function acknowledge(s,id,user,snapshot,now=Date.now()) {
     if(s.helper?.conversationId===old)s.helper.conversationId=cid;
     if(s.helpers?.[old]){const helper=s.helpers[old];delete s.helpers[old];helper.conversationId=cid;helper.url=real.url;s.helpers[cid]=helper;}
   }
-  if(c.pauseAfter){delete c.pauseAfter;c.paused=true;c.reason='Pausa después del envío confirmado.';retainPause(c);}
+
   for(const other of s.jobs)if(other.conversationId===cid&&other.anchor===j.attempt.beforeUser)other.anchor=user.id;
   c.lastDelivery={jobId:j.id,receiptId:user.id};
   c.waiting={receiptId:user.id,beforeFinal:j.attempt.beforeFinal,sawBusy:snapshot.state==='busy',since:now};
@@ -128,8 +140,7 @@ function finishDelivered(s,i,j,c,now,manual=false){
      'Actualización durante un posible envío. Se comprobará su confirmación, sin reenviarlo.'].includes(j.reason));
   if(c.paused&&autoReview&&
      !s.jobs.some(x=>x.conversationId===cid&&['held','error','uncertain','submitting','preparing'].includes(x.status))){
-    if(hasEdits(c)){c.editPause.resume=true;c.reason=EDIT_REASON;}
-    else{c.paused=false;c.reason='';}
+    c.paused=false;c.reason='';
   }
   if(s.settings.archive)(s.removals??=[]).push({sent:true,job:{...j,attempt:null,doc:null},expires:now+86400000});
   s.history.unshift({id:j.id,conversationId:cid,sentAt:now,fileCount:j.files.length,...(manual?{confirmation:'manual'}:{})});s.history=s.history.slice(0,100);
@@ -171,11 +182,12 @@ function isolateInterruptedJobs(s){
   for(const j of s.jobs||[]){
     if(j.status==='submitting'){j.status='uncertain';j.reason='El navegador se cerró durante un posible envío. No se reintentará solo.';}
     else if(j.status==='preparing'){j.status='error';j.reason='La preparación quedó interrumpida. El mensaje sigue guardado.';}
+    if(j.status==='held'&&!j.reason)j.reason='Captura interrumpida. Revisa el borrador antes de reintentar.';
     if(['held','error','uncertain'].includes(j.status)){
       const c=s.conversations?.[j.conversationId];
       // Preserve explicit pause reasons. Status gates and original attempts are
       // retained, so restarting cannot retry an unconfirmed send or clear a draft.
-      if(c&&!c.paused){c.paused=true;c.reason=j.reason||'Pendiente recuperado para revisión. Comprueba el borrador y el historial antes de continuar.';}
+      if(c&&!c.paused){c.reason=j.reason||'Pendiente recuperado para revisión. Comprueba el borrador y el historial antes de continuar.';}
     }
   }
 }
@@ -196,8 +208,7 @@ export function clearQueue(s,conversationId=null){
   s.jobs=s.jobs.filter(j=>!removed.includes(j));s.cancelEpoch=(s.cancelEpoch||0)+1;
   for(const j of removed)s.conversations[j.conversationId].interrupted=true;
   for(const j of removed)if(['submitting','uncertain'].includes(j.status)){
-    const c=s.conversations[j.conversationId];retainPause(c);c.paused=true;
-    c.reason='Cola vaciada durante un posible envío. Comprueba el chat antes de reanudar.';
+    const c=s.conversations[j.conversationId];if(!c.paused)c.reason='Cola vaciada durante un posible envío. Comprueba el historial.';
   }
   clearQueueEdits(s,cid);
   return removed;
@@ -212,7 +223,7 @@ export function recoverAfterUpdate(s){
     if(j.status==='submitting'){j.status='uncertain';j.reason='Actualización durante un posible envío. Se comprobará su confirmación, sin reenviarlo.';}
     else if(j.status==='preparing'){
       if(!j.attempt?.localBackup&&(j.attempt?.stage||'model')==='model'){j.status='queued';j.attempt=null;}
-      else{j.status='error';j.reason='Preparación interrumpida por la actualización. El borrador sigue guardado.';s.conversations[j.conversationId].paused=true;}
+      else{j.status='error';j.reason='Preparación interrumpida por la actualización. El borrador sigue guardado.';}
     }
   }
   s.helpers={};return s;

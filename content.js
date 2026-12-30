@@ -164,8 +164,7 @@
   V.text(statusNode,jobs.length?`${jobs.length} en cola · ${V.queueStatus(c,jobs,{paused:state.paused,busy:snap.state==='busy'})}`:'Edición sin guardar');
   const pause=V.pauseAction(c,state.paused,true);
   if(globalThis.CQTranslate){pause.label=CQTranslate(pause.label);V.text(statusNode,CQTranslate(statusNode.textContent));}
-  pauseButton.title=pause.label;pauseButton.setAttribute('aria-label',pause.label);setIcon(pauseButton,pause.icon);pauseButton.disabled=!pause.global&&V.reviewBlocksResume(c,jobs);
-  if(pauseButton.disabled)pauseButton.title='Revisa los mensajes marcados antes de reanudar';
+  pauseButton.title=pause.label;pauseButton.setAttribute('aria-label',pause.label);setIcon(pauseButton,pause.icon);
   clearButton.disabled=saving||!state.jobs.length;
   jobList.update(jobs,{paused});
   for(const row of list.querySelectorAll('[data-job-id]')){
@@ -193,7 +192,7 @@
    countdown=setInterval(draw,500);draw();
   }
   const annotationWait=!saving&&!paused&&jobs.some(j=>j.status==='queued')&&snap.attachments.annotationError;
-  const reason=V.reviewBlocksResume(c,jobs)?'Cola en pausa. Revisa los mensajes marcados para continuar.':String(annotationWait?'La cola espera: el borrador contiene anotaciones nativas y se conserva intacto.':c?.reason||'');V.text(noticeNode,reason.startsWith('Esperando al navegador:')?'Reconectando con el chat. Los mensajes siguen guardados.':reason);noticeNode.title=reason;noticeNode.hidden=list.hidden||!reason;
+  const reason=String(annotationWait?'La cola espera: el borrador contiene anotaciones nativas y se conserva intacto.':c?.reason||'');V.text(noticeNode,reason.startsWith('Esperando al navegador:')?'Reconectando con el chat. Los mensajes siguen guardados.':reason);noticeNode.title=reason;noticeNode.hidden=list.hidden||!reason;
  }
  async function enqueue(trigger,expected){
   if(saving||state?.isHelper||document.querySelector('[data-cq-reservation]'))return;saving=true;
@@ -372,12 +371,6 @@
   seenCards.set(key,{...seenCards.get(key),capturedAt:Date.now()});scheduleHeartbeat();
  }
  for(const name of ['change','paste','drop'])listen(document,name,captureFiles,true);
- listen(document,'click',e=>{
-  const b=e.target?.closest?.('button');
-  if(b?.closest(FORM)&&/^(stop|stop generating|detener|detener generación)$/i.test(b.getAttribute('aria-label')||'')){
-   const id=inspect().pathId;if(id)rpc('MANUAL_STOP',{conversationId:id}).catch(()=>{});
-  }
- },true);
  let lastReport='';
  async function heartbeat(force=false){
   if(disposed)return;

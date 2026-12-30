@@ -40,7 +40,7 @@ export function applyMerge(s,p){
 export function profile(s,p){
  const c=s.conversations[p.cid];
  if(!c)throw Error('Conversación desconocida.');
- if(p.action==='pauseAfter'){c.pauseAfter=!!p.enabled;return;}
+
  if(p.action==='snooze'){
   const j=s.jobs.find(j=>j.id===p.id&&j.conversationId===c.id);
   if(!j||j.status!=='queued'||c.editPause||![5,15,30,60].includes(p.minutes))throw Error('El pendiente ya no está disponible.');

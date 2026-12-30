@@ -58,7 +58,7 @@
      $('recover-tabs').hidden=!chats.length;
      V.text($('recover-tabs'),'Recuperar pestañas ('+chats.length+')');
     }).catch(()=>{}),250);
-    for(const k of ['globalSearch','loopGuard','focusMode','decisionsOnly','questions','contradictions','minimal','notifications','unattended','monitor','recovery','archive','compact','floating','badges','duplicates'])$(k).checked=!!state.settings[k];
+    for(const k of ['globalSearch','focusMode','contradictions','minimal','notifications','unattended','monitor','recovery','archive','compact','floating','badges','duplicates'])$(k).checked=!!state.settings[k];
     const count=state.jobs.length,totalGroups=new Set(state.jobs.map(j=>j.conversationId)).size;
     const remaining=new Set(state.jobs.map(j=>j.id));
     for(const c of Object.values(state.conversations))if(c.waiting)remaining.add(c.lastDelivery?.jobId||c.waiting.receiptId);
@@ -103,11 +103,10 @@
         const estimate=samples[Math.floor(samples.length/2)]*(g.all.length+Number(!!c.waiting));
         V.text(v.sub,v.sub.textContent+' · ≈ '+Math.ceil(estimate/60000)+' min hasta terminar · '+new Date(Date.now()+estimate).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}));
       }
-      const pause=V.pauseAction(c);v.pause.title=pause.label;v.pause.setAttribute('aria-label',pause.label);V.setIcon(v.pause,pause.icon);v.pause.disabled=V.reviewBlocksResume(c,g.all);
-      if(v.pause.disabled)v.pause.title='Revisa los mensajes marcados antes de reanudar';
+      const pause=V.pauseAction(c);v.pause.title=pause.label;v.pause.setAttribute('aria-label',pause.label);V.setIcon(v.pause,pause.icon);
       v.clear.disabled=!g.all.length;
       const left=Math.ceil(((g.all[0]?.grace?.until||0)-Date.now())/1000);
-      const note=left>0&&!state.paused&&!c.paused?'Envío en '+left+' s · Pausa para cancelar':v.pause.disabled?'Cola en pausa. Revisa los mensajes marcados para continuar.':g.all.some(j=>j.reason===c.reason)?'':c.reason;
+      const note=left>0&&!state.paused&&!c.paused?'Envío en '+left+' s · Pausa para cancelar':g.all.some(j=>j.reason===c.reason)?'':c.reason;
       V.text(v.note,note||'');v.note.hidden=!note;
       const positions=new Map(g.all.map((j,i)=>[j.id,i]));const compact=count>120&&groups.length>5&&!$('search').value&&mode==='all'&&!v.expanded&&!v.list.editing;
       const perPage=compact?1:40,totalPages=Math.ceil(g.jobs.length/perPage);
@@ -196,7 +195,7 @@
     const result=await rpc('COMPATIBILITY');
     V.text($('compat-result'),result.length?result.map((r,i)=>(i+1)+'. '+r).join('\n'):'Abre ChatGPT para comprobar el editor.');
   });
-  for(const key of ['globalSearch','loopGuard','focusMode','decisionsOnly','questions','contradictions','minimal','notifications','unattended','monitor','recovery','archive','compact','floating','badges','duplicates'])$(key).onchange=async()=>{
+  for(const key of ['globalSearch','focusMode','contradictions','minimal','notifications','unattended','monitor','recovery','archive','compact','floating','badges','duplicates'])$(key).onchange=async()=>{
     const checked=$(key).checked;
     try{
       if(key==='notifications'&&checked&&!await chrome.permissions.request({permissions:['notifications']}))throw Error('Permiso de notificaciones no concedido.');

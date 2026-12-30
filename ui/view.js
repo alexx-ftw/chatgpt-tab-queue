@@ -60,14 +60,7 @@
     if (c?.reason) return 'Esperando';
     return 'Pendiente';
   }
-  function reviewBlocksResume(c,jobs){
-    return !!c?.paused&&!c.editing&&jobs.some(j=>phase(j).attention);
-  }
   function pauseAction(c,globalPaused=false,allowGlobal=false){
-    if(c?.editing){
-      const resume=c.editResume===false;
-      return {type:resume?'RESUME':'PAUSE',global:false,label:resume?'Reanudar al terminar la edición':'Mantener en pausa después de editar',icon:resume?'play':'pause'};
-    }
     if(globalPaused&&allowGlobal)return {type:'RESUME',global:true,label:'Reanudar todas las colas',icon:'play'};
     return {type:c?.paused?'RESUME':'PAUSE',global:false,label:c?.paused?'Reanudar esta cola':'Pausar esta cola',icon:c?.paused?'play':'pause'};
   }
@@ -397,5 +390,5 @@
       dispose(){live=false;resize.disconnect();views.clear();}
     };
   }
-  globalThis.CQView = {el,text,icon,setIcon,button,sync,phase,queueStatus,pauseAction,reviewBlocksResume,groups,css,style,createJobList};
+  globalThis.CQView = {el,text,icon,setIcon,button,sync,phase,queueStatus,pauseAction,groups,css,style,createJobList};
 })();

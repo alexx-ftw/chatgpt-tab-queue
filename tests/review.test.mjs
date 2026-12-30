@@ -17,11 +17,11 @@ test('questions ignore quotations and inline answered questions',()=>{
 test('local opposite imperatives only flag the matching pair',()=>{
  const s=seed();assert.deepEqual([...conflicts(s.jobs)],s.jobs.slice(0,2).map(j=>j.id));
 });
-test('undo merge restores ordered originals and pauses',()=>{
+test('undo merge restores ordered originals without pausing',()=>{
  const s=seed(),ids=s.jobs.map(j=>j.id);
  reversible(s,[a],'Fusión',()=>applyMerge(s,{ids,preview:mergePlan(s,ids,false)}),1);
  assert.equal(s.jobs.length,1);restoreChange(s,s.undoChange.token,10);
- assert.deepEqual(s.jobs.map(j=>j.id),ids);assert.ok(s.conversations[a].paused);
+ assert.deepEqual(s.jobs.map(j=>j.id),ids);assert.equal(s.conversations[a].paused,false);
 });
 test('undo rejects subsequent edits or a submitted message',()=>{
  for(const mutation of [j=>j.editRevision=1,j=>j.status='submitting']){
@@ -36,12 +36,12 @@ test('batch removal can be undone once with original file references',()=>{
  assert.equal(s.jobs[0].files[0].id,'file');assert.equal(s.removals.length,0);
  assert.throws(()=>restoreChange(s,token,3));
 });
-test('versions are bounded, revision checked and restored paused',()=>{
+test('versions are bounded, revision checked and restored for review',()=>{
  const s=seed(),j=s.jobs[0];
  for(let i=0;i<8;i++){version(j);j.text=String(i);}
  assert.equal(j.versions.length,5);
  const args={id:j.id,index:0,at:j.versions[0].at,action:'restore',revision:0};
- reviewAction(s,args,100);assert.equal(j.text,'6');assert.ok(s.conversations[a].paused);
+ reviewAction(s,args,100);assert.equal(j.text,'6');assert.equal(j.status,'held');assert.equal(s.conversations[a].paused,false);
  assert.throws(()=>reviewAction(s,args,101));
 });
 test('undo restores the interrupted flag, interleaved order and held neighbors',()=>{

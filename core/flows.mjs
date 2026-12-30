@@ -80,8 +80,7 @@ export function cancelChain(s,id){
    if(blocked(j)&&j.status==='queued'){j.status='held';j.reason='Flujo cancelado. Revisa las variables pendientes.';}
    delete j.flow;delete j.recurrence;delete j.chainId;
    if(['preparing','queued'].includes(j.status)){
-    const c=s.conversations[j.conversationId];c.paused=true;c.reason='Secuencia cancelada. Revisa el pendiente antes de continuar.';
-    if(c.editPause)c.editPause.resume=false;
+    j.status='held';j.reason='Secuencia cancelada. Revisa el pendiente.';
    }
   }
  }

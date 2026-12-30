@@ -31,7 +31,7 @@ until any pending data is transferred. `ui/transfer.html` can export/import queu
 text, captured attachment bytes and draft backups to a local `.cqbackup` file.
 
 In the old copy, export first. Disable it, install the signed release, and open
-**All queues → Export/import queue** to import. Imports are paused for review and
+**All queues → Export/import queue** to import. Imported messages are held individually for review and
 never overwrite an existing queue. Reload ChatGPT once during this initial move
 so the old extension's listeners are no longer running. Later signed-to-signed
 updates reattach their own scripts without navigating the chat.
@@ -41,6 +41,17 @@ The browser-only transfer screen is compatible with v0.5.1. Its three files are
 v0.5.1 database/client modules. It is a data-transfer tool, not an updater.
 Transfer files contain private data: never upload them to this repository.
 The transfer screen currently caps total attachment data at 256 MiB.
+
+## v1.7.4 · Pausa solo manual
+
+Solo «Pausar esta cola» y «Pausar todo» ponen la cola en pausa. Detener una
+respuesta en ChatGPT, editar, importar, reiniciar, recibir preguntas o ver
+respuestas repetidas ya no activa la pausa. Se elimina «Pausar después del siguiente».
+
+Un mensaje con error o recuperado para revisión queda apartado y los siguientes
+pueden avanzar. La edición reserva el mensaje hasta que guardes o canceles.
+Un envío incierto sigue esperando confirmación en ese chat para evitar duplicados.
+Se mantienen los horarios, los límites de los flujos y la protección del borrador.
 
 ## v1.7.3 · Anotaciones con vista previa
 

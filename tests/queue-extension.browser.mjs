@@ -86,7 +86,9 @@ try {
  },item.id);
  const restored=(await state()).jobs.at(-1);
  assert.equal(restored.files.length,1);assert.notEqual(restored.id,item.id);
- assert.equal((await state()).conversations[restored.conversationId].paused,true);
+ assert.equal((await state()).conversations[restored.conversationId].paused,false);assert.equal(restored.status,'held');
+ await page.evaluate(id=>CQClient.rpc('RETRY',{id}),restored.id);
+ assert.equal((await state()).paused,true);
  assert.equal(await page.evaluate(async()=>(await chrome.sidePanel.getOptions({})).path),'ui/manager.html');
  assert.equal(await page.evaluate(()=>chrome.runtime.getManifest().version_name),undefined);
  await page.locator('#new-plan').click();
@@ -162,16 +164,16 @@ try {
   const cid='22222222-2222-4222-8222-222222222222';
   const {result:ids}=await db.changeState(s=>['Alpha','Beta'].map(text=>addJob(s,{target:{id:cid,url:'https://chatgpt.com/c/'+cid},text,files:[]}).id));
   await rpc('PROFILE',{action:'profile',cid,project:'Launch',guardContext:true});
-  await rpc('PROFILE',{action:'pauseAfter',cid,enabled:true});
+
   const preview=await rpc('MERGE',{ids});
   await rpc('MERGE',{ids,preview});
   await rpc('PROFILE',{action:'snooze',cid,id:ids[0],minutes:5});
   await chrome.storage.local.set({queueTemplates:[{name:'FindMe',text:'demo'}]});
   const hits=await rpc('SEARCH',{query:'findme'});
   const s=await rpc('GET_STATE'),c=s.conversations[cid],job=s.jobs.find(j=>j.id===ids[0]);
-  return [c.project,c.guardContext,c.pauseAfter,job.text,job.notBefore>Date.now(),hits[0]?.kind,s.jobs.some(j=>j.id===ids[1])];
+  return [c.project,c.guardContext,job.text,job.notBefore>Date.now(),hits[0]?.kind,s.jobs.some(j=>j.id===ids[1])];
  });
- assert.deepEqual(controls,['Launch',true,true,'1. Alpha\n\n2. Beta',true,'Plantilla',false]);
+ assert.deepEqual(controls,['Launch',true,'1. Alpha\n\n2. Beta',true,'Plantilla',false]);
  await page.goto(new URL('/ui/manager.html',worker.url()).href);
  await page.locator('#board-toggle').click();
  assert.equal(await page.locator('#board>div').count(),4);
@@ -198,7 +200,7 @@ try {
  await page.locator('#versions-list button').first().click();
  await page.waitForFunction(async()=>(await CQClient.rpc('GET_STATE')).jobs.some(j=>j.text.includes('Alpha')&&j.text.includes('Beta')));
  await page.evaluate(async()=>{await CQClient.rpc('SETTINGS',{questions:true,contradictions:true,shortcut:'Alt+Shift+J',palette:'Ctrl+Alt+L'});});
- await page.reload();await page.waitForFunction(()=>document.querySelector('#questions').checked);
+ await page.reload();await page.waitForFunction(()=>document.querySelector('#contradictions').checked&&!document.querySelector('#questions,#loopGuard,#decisionsOnly'));
  assert.equal(await page.locator('#shortcut').inputValue(),'Alt+Shift+J');
  assert.equal(await page.locator('#palette').inputValue(),'Ctrl+Alt+L');
  await page.evaluate(async()=>{
@@ -276,7 +278,7 @@ try {
  console.log('PASS network editor, fan-in, single job restore with attachment and duplicate guard');
  console.log('PASS trusted local draft, closing tab, manager recovery and opt-out deletion');
  console.log('PASS board, expiry, version history, restore, custom shortcuts');
- console.log('PASS profile, pause after, preview, merge, snooze, search');
+ console.log('PASS profile, manual pause only, preview, merge, snooze, search');
  console.log('PASS studio, responsive views, automation, CSV, backup, attachment integrity');
  console.log('PASS sequences, multi-chat, batch edits, archive restoration');
  console.log('PASS planning, attachment lifecycle, copy, move, schedule, model');
